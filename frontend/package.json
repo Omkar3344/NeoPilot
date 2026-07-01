@@ -10,13 +10,15 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@react-three/drei": "^9.88.17",
+    "@react-three/fiber": "^8.15.12",
+    "@react-three/postprocessing": "^2.16.2",
+    "framer-motion": "^10.16.16",
+    "lucide-react": "^0.294.0",
+    "postprocessing": "^6.34.3",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "@react-three/fiber": "^8.15.12",
-    "@react-three/drei": "^9.88.17",
-    "three": "^0.158.0",
-    "lucide-react": "^0.294.0",
-    "framer-motion": "^10.16.16"
+    "three": "^0.158.0"
   },
   "devDependencies": {
     "@types/react": "^18.2.43",

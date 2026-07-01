@@ -1,2 +1,15 @@
-venv/*
-omkar_drone/*
+# Virtual environments
+venv/
+myenv/
+omkar_drone/
+.venv/
+env/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local env / logs
+.env
+*.log

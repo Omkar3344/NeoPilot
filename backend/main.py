@@ -1,17 +1,13 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
 import cv2
 import asyncio
-import json
 import logging
 import base64
-import numpy as np
-from io import BytesIO
 import time
-from typing import Dict, List
+from typing import List
 import yaml
 
 from gesture_system.gesture_pipeline import GesturePipeline
@@ -276,6 +272,16 @@ async def stop_drone_movement(direction: str):
     drone_simulator.stop_movement(direction)
     return {"message": f"Stopped movement: {direction}", **drone_simulator.get_status()}
 
+@app.post("/drone/speed")
+async def set_drone_speed(multiplier: float):
+    """
+    Set the global drone speed multiplier.
+    Typical values: 0.5 (slow), 1.0 (normal), 1.75 (fast), 2.5 (turbo).
+    """
+    result = drone_simulator.set_speed_multiplier(multiplier)
+    logger.info(f"Speed multiplier set to {multiplier}x")
+    return {"message": f"Speed set to {result['speed_multiplier']}x", **result}
+
 @app.get("/camera/status")
 async def get_camera_status():
     """Get current camera source and status"""
@@ -384,7 +390,7 @@ async def websocket_endpoint(websocket: WebSocket):
             drone_response = drone_simulator.get_status()
             if gesture_name and is_new_gesture:
                 logger.info(f"Executing command for new gesture: {gesture_name} (confidence: {confidence:.2f})")
-                drone_response = drone_simulator.execute_gesture_command(gesture_name, confidence)
+                drone_response = drone_simulator.execute_gesture_command(gesture_name, confidence, exclusive=True)
             
             # Update telemetry
             drone_simulator.update_physics()

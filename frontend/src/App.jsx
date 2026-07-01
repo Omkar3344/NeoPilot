@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Canvas, useThree, useFrame } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera, Grid, Text, Line, Environment } from '@react-three/drei';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useDragControls } from 'framer-motion';
 import * as THREE from 'three';
+import { EffectComposer, Bloom, Vignette, SMAA } from '@react-three/postprocessing';
 import DroneModel from './components/DroneModel';
+import Scenery from './components/Scenery';
 import WebcamFeed from './components/WebcamFeed';
 import TelemetryPanel from './components/TelemetryPanel';
 import GestureGuide from './components/GestureGuide';
@@ -16,8 +18,19 @@ import {
   Settings,
   Activity,
   Gamepad2,
-  Maximize2
+  Maximize2,
+  Minimize2,
+  Move,
+  Gauge
 } from 'lucide-react';
+
+// Drone speed presets exposed in the UI
+const SPEED_LEVELS = [
+  { label: 'Slow', value: 0.5 },
+  { label: 'Normal', value: 1.0 },
+  { label: 'Fast', value: 1.75 },
+  { label: 'Turbo', value: 2.5 },
+];
 
 // Camera Follow Component - Enhanced with multiple camera modes
 function CameraRig({ dronePosition, follow, cameraMode, droneRotation }) {
@@ -206,9 +219,12 @@ function App() {
   const [phoneIpAddress, setPhoneIpAddress] = useState('');
   const [showCameraModal, setShowCameraModal] = useState(false);
   const [realisticBackground, setRealisticBackground] = useState(false);
-  
+  const [isCameraDetached, setIsCameraDetached] = useState(false);
+  const [speedMultiplier, setSpeedMultiplier] = useState(1.0);
+
   const wsRef = useRef(null);
   const pressedKeysRef = useRef(new Set());
+  const cameraDragControls = useDragControls();
 
   // WebSocket connection
   useEffect(() => {
@@ -410,9 +426,21 @@ function App() {
         method: 'POST',
       });
       const data = await response.json();
+      setSpeedMultiplier(1.0); // reset re-initialises the drone at 1x speed
       console.log('Drone reset:', data);
     } catch (error) {
       console.error('Error resetting drone:', error);
+    }
+  };
+
+  const setDroneSpeed = async (multiplier) => {
+    setSpeedMultiplier(multiplier);
+    try {
+      const url = new URL('http://127.0.0.1:8001/drone/speed');
+      url.searchParams.append('multiplier', multiplier);
+      await fetch(url, { method: 'POST' });
+    } catch (error) {
+      console.error('Error setting drone speed:', error);
     }
   };
 
@@ -457,8 +485,8 @@ function App() {
       <header className="flex items-center justify-between p-4 bg-slate-800/50 backdrop-blur-md border-b border-slate-700/50">
         <div className="flex items-center space-x-4">
           <div className="flex items-center space-x-2">
-            <Gamepad2 className="h-8 w-8 text-blue-400" />
-            <h1 className="text-xl font-bold bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">
+            <Gamepad2 className="h-8 w-8 text-cyan-400" />
+            <h1 className="text-xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">
               NeoPilot
             </h1>
           </div>
@@ -552,6 +580,25 @@ function App() {
             {realisticBackground ? '🌍 Realistic' : '📐 Grid'}
           </button>
           
+          {/* Drone Speed Selector */}
+          <div className="flex items-center space-x-1 bg-slate-800/50 rounded-lg p-1 border border-slate-700">
+            <Gauge className="h-4 w-4 text-cyan-400 mx-1" />
+            {SPEED_LEVELS.map(s => (
+              <button
+                key={s.value}
+                onClick={() => setDroneSpeed(s.value)}
+                className={`px-2 py-1 text-xs rounded transition ${
+                  speedMultiplier === s.value
+                    ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
+                    : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
+                }`}
+                title={`${s.value}x speed`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
           <button
             onClick={resetDrone}
             className="px-4 py-2 bg-red-500/20 text-red-400 border border-red-500/30 rounded-lg hover:bg-red-500/30 transition-colors"
@@ -564,8 +611,15 @@ function App() {
       <div className="flex h-[calc(100vh-80px)]">
         {/* Left Panel - 3D Simulation */}
         <div className="flex-1 relative bg-gradient-to-br from-slate-950 to-slate-900">
-          <Canvas shadows className="bg-transparent">
+          <Canvas
+            shadows
+            gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
+            className="bg-transparent"
+          >
             <PerspectiveCamera makeDefault position={[10, 12, 10]} fov={60} far={20000} />
+
+            {/* Atmospheric depth haze (realistic mode only) */}
+            {realisticBackground && <fog attach="fog" args={['#c4d0d8', 140, 820]} />}
             <OrbitControls 
               enablePan={true} 
               enableZoom={true} 
@@ -618,21 +672,8 @@ function App() {
               />
             )}
             
-            {/* Infinite ground plane for realistic mode */}
-            {realisticBackground && (
-              <mesh 
-                receiveShadow 
-                rotation={[-Math.PI / 2, 0, 0]} 
-                position={[0, -0.01, 0]}
-              >
-                <planeGeometry args={[10000, 10000]} />
-                <meshStandardMaterial 
-                  color="#4A7C2F"
-                  roughness={0.95}
-                  metalness={0.0}
-                />
-              </mesh>
-            )}
+            {/* Full realistic outdoor environment (ground, mountains, trees, clouds) */}
+            {realisticBackground && <Scenery />}
             
             {/* Ground Plane - Only for grid mode */}
             {!realisticBackground && (
@@ -801,25 +842,45 @@ function App() {
                 {/* These are positioned behind the camera so they won't be visible */}
               </group>
             )}
+
+            {/* Cinematic post-processing (realistic mode only) */}
+            {realisticBackground && (
+              <EffectComposer disableNormalPass multisampling={0}>
+                <Bloom
+                  intensity={0.55}
+                  luminanceThreshold={0.85}
+                  luminanceSmoothing={0.25}
+                  mipmapBlur
+                />
+                <Vignette eskil={false} offset={0.2} darkness={0.65} />
+                <SMAA />
+              </EffectComposer>
+            )}
           </Canvas>
 
           {/* Current Gesture Overlay */}
           {currentGesture && currentGesture.name && (
-            <div className="absolute top-4 left-[240px] glass-panel p-4 min-w-[250px]">
+            <motion.div
+              key={currentGesture.name}
+              initial={{ opacity: 0, scale: 0.92, y: -6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 22 }}
+              className="absolute top-4 left-[240px] glass-panel p-4 min-w-[250px]"
+            >
               <div className="flex items-center space-x-3">
                 <div className="relative">
                   <div className="pulse-ring w-4 h-4"></div>
-                  <div className="w-4 h-4 bg-gradient-to-r from-blue-500 to-purple-500 rounded-full"></div>
+                  <div className="w-4 h-4 bg-gradient-to-r from-cyan-400 to-blue-500 rounded-full"></div>
                 </div>
                 <div className="flex-1">
                   <div className="text-xs text-slate-400 uppercase tracking-wide">Active Gesture</div>
-                  <div className="text-xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-400 capitalize">
+                  <div className="text-xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500 capitalize">
                     {currentGesture.name.replace(/_/g, ' ')}
                   </div>
                   <div className="flex items-center space-x-2 mt-1">
                     <div className="flex-1 h-2 bg-slate-700 rounded-full overflow-hidden">
-                      <div 
-                        className="h-full bg-gradient-to-r from-blue-500 to-purple-500 transition-all duration-300"
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-all duration-300"
                         style={{ width: `${(currentGesture.confidence * 100)}%` }}
                       ></div>
                     </div>
@@ -829,7 +890,7 @@ function App() {
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.div>
           )}
           
           {/* Camera Mode Indicator */}
@@ -890,15 +951,53 @@ function App() {
               </div>
             </>
           )}
-          
+
+          {/* Detached / floating camera - draggable by its title bar, resizable from the corner */}
+          {showWebcam && isCameraDetached && (
+            <motion.div
+              drag
+              dragControls={cameraDragControls}
+              dragListener={false}
+              dragMomentum={false}
+              initial={{ x: 24, y: 24 }}
+              className="absolute top-0 left-0 z-30 rounded-xl overflow-hidden border border-cyan-500/30 shadow-2xl bg-slate-900/90 backdrop-blur-md flex flex-col"
+              style={{ width: 400, height: 340, resize: 'both', minWidth: 260, minHeight: 220 }}
+            >
+              {/* Title bar = drag handle */}
+              <div
+                onPointerDown={(e) => cameraDragControls.start(e)}
+                className="cursor-move flex items-center justify-between px-3 py-1.5 bg-slate-800/90 border-b border-slate-700 select-none flex-shrink-0"
+              >
+                <span className="text-xs text-cyan-300 font-semibold flex items-center gap-1.5">
+                  <Move className="h-3.5 w-3.5" /> Camera — drag to move
+                </span>
+                <button
+                  onClick={() => setIsCameraDetached(false)}
+                  className="p-1 rounded text-slate-400 hover:text-cyan-400 hover:bg-slate-700/50 transition-colors"
+                  title="Dock camera back to panel"
+                >
+                  <Minimize2 className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0">
+                <WebcamFeed frame={webcamFrame} gesture={currentGesture} compact />
+              </div>
+            </motion.div>
+          )}
+
         </div>
 
         {/* Right Panel - Controls and Info */}
         <div className="w-[420px] bg-slate-800/50 backdrop-blur-md border-l border-slate-700/50 flex flex-col">
-          {/* Webcam Feed - Now at top */}
-          {showWebcam && (
-            <div className="border-b border-slate-700/50">
-              <WebcamFeed frame={webcamFrame} />
+          {/* Webcam Feed - docked at top (hidden while detached/floating) */}
+          {showWebcam && !isCameraDetached && (
+            <div className="border-b border-slate-700/50 h-[340px] flex-shrink-0">
+              <WebcamFeed
+                frame={webcamFrame}
+                gesture={currentGesture}
+                onDetach={() => setIsCameraDetached(true)}
+                isDetached={false}
+              />
             </div>
           )}
           

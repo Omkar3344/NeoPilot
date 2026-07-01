@@ -2,16 +2,23 @@
 echo Starting NeoPilot Backend...
 echo.
 
-REM Check if virtual environment exists
-if not exist "myenv" (
-    echo Creating Python virtual environment with Python 3.11...
-    py -3.11 -m venv myenv
+REM Create the virtual environment if it doesn't exist (Python 3.12)
+if not exist "myenv\Scripts\python.exe" (
+    echo Creating Python virtual environment with Python 3.12...
+    py -3.12 -m venv myenv
+    if errorlevel 1 (
+        echo ERROR: Failed to create virtual environment. Is Python 3.12 installed?
+        echo Run "py --list" to see available versions.
+        pause
+        exit /b 1
+    )
 )
 
 echo Activating virtual environment...
-call myenv\Scripts\activate
+call myenv\Scripts\activate.bat
 
 echo Installing dependencies...
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 
 echo.

@@ -9,12 +9,12 @@
 
 ## 📋 Project Overview
 
-This project showcases a **cutting-edge web-based 3D virtual drone simulation system** that is controlled through real-time hand gestures. The system integrates machine learning-based gesture recognition with a modern frontend, offering an immersive and intuitive drone piloting experience without the need for traditional controllers.
+This project showcases a **cutting-edge web-based 3D virtual drone simulation system** that is controlled through real-time hand gestures. The system pairs MediaPipe hand tracking with a geometric rule-based gesture classifier and a modern frontend, offering an immersive and intuitive drone piloting experience without the need for traditional controllers.
 
 ### 🎯 Key Highlights
 
 - **Real-time Gesture Detection**: Uses webcam input for instant hand tracking
-- **Machine Learning Integration**: Custom-trained ML model (.h5 format) for precise gesture classification  
+- **Rule-based Gesture Recognition**: MediaPipe hand landmarks classified by explicit geometric rules (no training required) with temporal smoothing for stability  
 - **3D Drone Simulation**: Realistic drone physics and movement in 3D space
 - **Live Telemetry**: Real-time flight metrics including speed, distance, and battery status
 - **Modern UI/UX**: Dark-themed responsive interface built with latest web technologies
@@ -29,7 +29,7 @@ This project showcases a **cutting-edge web-based 3D virtual drone simulation sy
 | **FastAPI** | 0.104.1 | High-performance web framework |
 | **OpenCV** | 4.8.1.78 | Computer vision and camera input |
 | **MediaPipe** | 0.10.8 | Hand landmark detection |
-| **TensorFlow** | 2.15.0 | Machine learning model inference |
+| **NumPy** | latest | Geometric feature extraction & rule-based classification |
 | **WebSocket** | 12.0 | Real-time bidirectional communication |
 | **Uvicorn** | 0.24.0 | ASGI server for FastAPI |
 

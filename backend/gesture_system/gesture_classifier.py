@@ -1,7 +1,11 @@
 """
 Rule-Based Gesture Classifier
-Uses hand geometry and features to accurately classify gestures
-Based on specific hand pose patterns from reference images
+Uses hand geometry and features to accurately classify gestures.
+
+Redesigned around FINGER-COUNT poses instead of thumb-direction poses.
+MediaPipe determines how many (and which) fingers are extended very reliably,
+whereas discriminating the *angle* a thumb points is fragile. Counting fingers
+removes the ambiguity that made forward/back/left/right constantly get confused.
 """
 import numpy as np
 from typing import Optional, Tuple, Dict
@@ -9,19 +13,19 @@ import logging
 
 class GestureClassifier:
     """
-    Classify gestures using precise geometric rules
-    Optimized for accuracy with simple, distinct gestures
-    
-    Gesture Definitions:
-    - GO_FORWARD: Thumbs up 👍 (thumb up, other fingers closed)
-    - BACK: Thumbs down 👎 (thumb down, other fingers closed)
-    - LEFT: Thumb pointing left 👈 (closed fist, thumb extended left)
-    - RIGHT: Thumb pointing right 👉 (closed fist, thumb extended right)
-    - UP: Index finger up ☝️ (index up, all other fingers including thumb closed)
-    - DOWN: Index finger down 👇 (index down, all other fingers including thumb closed)
-    - RESET: Peace sign ✌️ (index + middle up, other fingers closed)
-    - LAND: OK sign 👌 (thumb + index circle, other fingers extended)
-    - STOP: Open palm 🖐 (all fingers extended and spread)
+    Classify gestures using precise geometric rules.
+    Optimized for reliability with distinct, count-based hand poses.
+
+    Gesture Definitions (finger-count based):
+    - STOP:       Open palm 🖐  (all 5 fingers extended)
+    - LAND:       Fist ✊       (all fingers closed)
+    - GO_FORWARD: 1 finger ☝️   (index only)
+    - BACK:       2 fingers ✌️  (index + middle)
+    - LEFT:       3 fingers 🤟  (index + middle + ring)
+    - RIGHT:      4 fingers 🖖  (index + middle + ring + pinky, thumb tucked)
+    - UP:         Thumbs up 👍  (thumb only, pointing up)
+    - DOWN:       Thumbs down 👎 (thumb only, pointing down)
+    - RESET:      OK sign 👌    (thumb + index pinch, other three extended)
     """
     
     UP = 'up'                    # Index finger up (other fingers closed)
@@ -58,142 +62,83 @@ class GestureClassifier:
     
     def classify(self, features: Dict) -> Tuple[Optional[str], float]:
         """
-        Classify gesture based on extracted features using precise rules
-        
+        Classify gesture based on extracted features using count-based rules.
+
+        Strategy: identify WHICH fingers are extended (a very reliable MediaPipe
+        signal) and map distinct poses to commands. Thumb direction is only used
+        to separate thumbs-up from thumbs-down; it is never used to tell the four
+        movement commands apart (that was the old, fragile design).
+
         Args:
             features: Dictionary of extracted hand features
-            
+
         Returns:
             Tuple of (gesture_name, confidence)
         """
         fingers_extended = features['fingers_extended']
-        extended_count = features['extended_count']
-        palm_orientation = features['palm_orientation']
-        palm_normal = features.get('palm_normal', {})
-        finger_spread = features['finger_spread']
-        hand_direction = features['hand_direction']
         thumb_direction = features.get('thumb_direction', {'x': 0, 'y': 0, 'z': 0})
         finger_distances = features['finger_distances']
-        wrist_position = features.get('wrist_position', {})
-        
-        # Extract individual finger states
+        palm_size = features.get('palm_size', 0.0) or 1e-6
+
+        # Individual finger states [thumb, index, middle, ring, pinky]
         thumb_ext, index_ext, middle_ext, ring_ext, pinky_ext = fingers_extended
-        
-        # Get orientation values
-        yaw = palm_orientation['yaw']      # Left/Right tilt
-        pitch = palm_orientation['pitch']  # Up/Down tilt
-        roll = palm_orientation['roll']    # Rotation
-        
-        # Palm facing direction
-        palm_facing_camera = palm_normal.get('facing_camera', False)
-        palm_facing_away = palm_normal.get('facing_away', False)
-        
-        # Priority-based gesture detection (most specific to least specific)
-        
-        # 1. LAND (👌 OK Sign - Thumb and Index forming circle, other fingers extended)
-        thumb_index_dist = finger_distances.get('thumb_index_distance', 1.0)
-        if thumb_ext and index_ext and thumb_index_dist < 0.07:
-            if middle_ext and ring_ext and pinky_ext:
-                self._update_count(self.LAND)
-                return self.LAND, 0.95
-        
-        # 2. RESET (✌️ Peace Sign - Index + Middle finger up, others closed)
-        # Must detect BEFORE other single-finger gestures
-        if index_ext and middle_ext and not ring_ext and not pinky_ext:
-            # Check fingers are pointing upward
-            if hand_direction['y'] < -0.25 or pitch < -15:
-                # Thumb should be closed/not prominently extended
-                if not thumb_ext or (thumb_ext and abs(thumb_direction['y']) < 0.3):
-                    self._update_count(self.RESET)
-                    return self.RESET, 0.94
-        
-        # 3-6. THUMB GESTURES: GO_FORWARD, BACK, LEFT, RIGHT
-        # All require: thumb extended, other fingers closed
-        # Differentiation is based on DOMINANT AXIS of thumb direction
-        if thumb_ext and not index_ext and not middle_ext and not ring_ext and not pinky_ext:
-            
-            # Get absolute values to determine dominant direction
-            thumb_x = thumb_direction['x']  # Positive = right, Negative = left
-            thumb_y = thumb_direction['y']  # Positive = down, Negative = up
-            abs_x = abs(thumb_x)
-            abs_y = abs(thumb_y)
-            
-            # Determine dominant axis - X (left/right) vs Y (up/down)
-            # Use a ratio to ensure clear differentiation
-            x_dominant = abs_x > abs_y * 1.2  # X must be 20% stronger to be dominant
-            y_dominant = abs_y > abs_x * 1.2  # Y must be 20% stronger to be dominant
-            
-            # LEFT (👈 Thumb pointing left)
-            # Requires: X is dominant AND negative (pointing left)
-            if x_dominant and thumb_x < -0.3:
-                self._update_count(self.LEFT)
-                return self.LEFT, 0.94
-            
-            # RIGHT (👉 Thumb pointing right)
-            # Requires: X is dominant AND positive (pointing right)
-            if x_dominant and thumb_x > 0.3:
-                self._update_count(self.RIGHT)
-                return self.RIGHT, 0.94
-            
-            # GO_FORWARD (👍 Thumbs Up)
-            # Requires: Y is dominant AND negative (pointing up)
-            if y_dominant and thumb_y < -0.3:
-                self._update_count(self.GO_FORWARD)
-                return self.GO_FORWARD, 0.95
-            
-            # BACK (👎 Thumbs Down)
-            # Requires: Y is dominant AND positive (pointing down)
-            if y_dominant and thumb_y > 0.3:
-                self._update_count(self.BACK)
-                return self.BACK, 0.95
-            
-            # Fallback for edge cases where direction isn't clearly dominant
-            # Use stricter thresholds
-            if thumb_x < -0.45:  # Strong left
-                self._update_count(self.LEFT)
-                return self.LEFT, 0.88
-            if thumb_x > 0.45:  # Strong right
-                self._update_count(self.RIGHT)
-                return self.RIGHT, 0.88
-            if thumb_y < -0.45:  # Strong up
-                self._update_count(self.GO_FORWARD)
-                return self.GO_FORWARD, 0.88
-            if thumb_y > 0.45:  # Strong down
-                self._update_count(self.BACK)
-                return self.BACK, 0.88
-        
-        # 7. UP (☝️ Index finger pointing up - only index extended, thumb closed)
-        if index_ext and not thumb_ext and not middle_ext and not ring_ext and not pinky_ext:
-            # Hand should be pointing upward
-            if hand_direction['y'] < -0.35 or pitch < -25:
-                self._update_count(self.UP)
-                return self.UP, 0.94
-        
-        # Alternative UP - index extended, thumb slightly out but index clearly pointing up
-        if index_ext and not middle_ext and not ring_ext and not pinky_ext:
-            if hand_direction['y'] < -0.45 or pitch < -35:
-                self._update_count(self.UP)
-                return self.UP, 0.88
-        
-        # 8. DOWN (👇 Index finger pointing down - only index extended downward, thumb closed)
-        if index_ext and not thumb_ext and not middle_ext and not ring_ext and not pinky_ext:
-            # Hand should be pointing downward
-            if hand_direction['y'] > 0.35 or pitch > 25:
-                self._update_count(self.DOWN)
-                return self.DOWN, 0.94
-        
-        # Alternative DOWN - index extended pointing down
-        if index_ext and not middle_ext and not ring_ext and not pinky_ext:
-            if hand_direction['y'] > 0.45 or pitch > 35:
-                self._update_count(self.DOWN)
-                return self.DOWN, 0.88
-        
-        # 9. STOP (🖐 Open Palm with fingers spread)
-        if extended_count >= 4 and index_ext and middle_ext and ring_ext and pinky_ext:
-            if finger_spread > 0.15:
-                self._update_count(self.STOP)
+        non_thumb_count = sum([index_ext, middle_ext, ring_ext, pinky_ext])
+
+        thumb_x = thumb_direction['x']
+        thumb_y = thumb_direction['y']  # <0 pointing up, >0 pointing down (image coords)
+
+        # Scale-invariant ratio: dividing by palm size makes the pinch threshold
+        # work whether the hand is close to or far from the camera.
+        thumb_index_ratio = finger_distances.get('thumb_index_distance', 1.0) / palm_size
+
+        # Priority order: most specific / distinct poses first.
+
+        # 1. RESET (👌 OK sign) - thumb & index pinched into a circle, other 3 out.
+        #    Checked first because the three extended fingers would otherwise look
+        #    like the "3 fingers" LEFT pose.
+        if thumb_index_ratio < 0.55 and middle_ext and ring_ext and pinky_ext and not index_ext:
+            self._update_count(self.RESET)
+            return self.RESET, 0.95
+
+        # 2. Four fingers up -> the thumb decides STOP vs RIGHT:
+        #      - thumb ALSO out  = all 5 fingers  = STOP (open palm)
+        #      - thumb tucked in = only 4 fingers = RIGHT
+        if index_ext and middle_ext and ring_ext and pinky_ext:
+            if thumb_ext:
+                self._update_count(self.STOP)         # 🖐 Open palm (5 fingers)
                 return self.STOP, 0.96
-        
+            self._update_count(self.RIGHT)            # 🖖 4 fingers, thumb tucked
+            return self.RIGHT, 0.94
+
+        # 3. Closed hand (no fingers up) -> UP / DOWN / LAND, decided by the
+        #    thumb's pointing direction rather than the (unreliable) thumb-extended
+        #    flag. This is what made thumbs-up/down misfire before.
+        if non_thumb_count == 0:
+            if thumb_y < -0.30 and abs(thumb_y) > abs(thumb_x):
+                self._update_count(self.UP)           # 👍 Thumbs up
+                return self.UP, 0.95
+            if thumb_y > 0.30 and abs(thumb_y) > abs(thumb_x):
+                self._update_count(self.DOWN)         # 👎 Thumbs down
+                return self.DOWN, 0.95
+            self._update_count(self.LAND)             # ✊ Fist
+            return self.LAND, 0.94
+
+        # 4. Finger-count movement poses (thumb state ignored for tolerance).
+        # 1 finger (index) -> FORWARD
+        if index_ext and not middle_ext and not ring_ext and not pinky_ext:
+            self._update_count(self.GO_FORWARD)
+            return self.GO_FORWARD, 0.94
+
+        # 2 fingers (index + middle) -> BACK
+        if index_ext and middle_ext and not ring_ext and not pinky_ext:
+            self._update_count(self.BACK)
+            return self.BACK, 0.94
+
+        # 3 fingers (index + middle + ring) -> LEFT
+        if index_ext and middle_ext and ring_ext and not pinky_ext:
+            self._update_count(self.LEFT)
+            return self.LEFT, 0.94
+
         # No clear gesture detected
         return None, 0.0
     
@@ -205,15 +150,15 @@ class GestureClassifier:
     def get_gesture_description(self, gesture: str) -> str:
         """Get human-readable description of gesture"""
         descriptions = {
-            self.UP: "☝️ Up - Index finger pointing up (thumb closed) - Increase altitude",
-            self.DOWN: "👇 Down - Index finger pointing down (thumb closed) - Decrease altitude",
-            self.BACK: "👎 Back - Thumbs down - Move backward",
-            self.GO_FORWARD: "👍 Go Forward - Thumbs up - Move forward",
-            self.LAND: "👌 Land - Thumb & index forming circle - Land drone",
-            self.STOP: "🖐 Stop - Open palm with fingers spread wide - Hover/Stop",
-            self.LEFT: "👈 Left - Thumb pointing left (fist closed) - Move left",
-            self.RIGHT: "👉 Right - Thumb pointing right (fist closed) - Move right",
-            self.RESET: "✌️ Reset - Peace sign (index + middle up) - Reset drone position"
+            self.UP: "👍 Up - Thumbs up - Increase altitude",
+            self.DOWN: "👎 Down - Thumbs down - Decrease altitude",
+            self.BACK: "✌️ Back - 2 fingers (index + middle) - Move backward",
+            self.GO_FORWARD: "☝️ Go Forward - 1 finger (index up) - Move forward",
+            self.LAND: "✊ Land - Fist (all fingers closed) - Land drone",
+            self.STOP: "🖐 Stop - Open palm (all 5 fingers) - Hover/Stop",
+            self.LEFT: "🤟 Left - 3 fingers (index + middle + ring) - Move left",
+            self.RIGHT: "🖖 Right - 4 fingers (no thumb) - Move right",
+            self.RESET: "👌 Reset - OK sign (thumb + index circle) - Reset drone position"
         }
         return descriptions.get(gesture, "Unknown gesture")
     

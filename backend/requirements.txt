@@ -1,12 +1,13 @@
+# Web framework / server
 fastapi
 uvicorn
+websockets    # required by FastAPI/uvicorn for the /ws endpoint
+watchfiles    # required for uvicorn reload=True to hot-reload code changes
+
+# Computer vision & gesture recognition
 opencv-python
-mediapipe
-tensorflow
-numpy
-python-multipart
-websockets
-Pillow
-fastapi-cors
+mediapipe==0.10.14   # ships the legacy mp.solutions.hands API this project uses
+numpy<2              # MediaPipe's solutions API breaks under NumPy 2.x
+
+# Config
 pyyaml
-scikit-learn

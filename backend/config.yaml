@@ -2,8 +2,8 @@
 
 # Hand Detection Settings
 hand_detection:
-  min_detection_confidence: 0.7  # Lowered from 0.8 for smoother continuous tracking
-  min_tracking_confidence: 0.6   # Lowered from 0.7 for better tracking persistence
+  min_detection_confidence: 0.6  # Catch the hand more readily; noise is filtered later
+  min_tracking_confidence: 0.5   # Persistent tracking once the hand is found
   model_complexity: 1  # 0=lite, 1=full (more accurate)
   
 # Gesture Classification Settings
@@ -12,8 +12,8 @@ gesture_classification:
   
 # Temporal Smoothing Settings
 temporal_smoothing:
-  consistency_frames: 3  # Reduced from 5 - faster response with new accurate gestures
-  cooldown_time: 0.3  # Reduced from 0.5 - more responsive
+  consistency_frames: 3  # Count-based poses are stable, so a short window is enough
+  cooldown_time: 0.25  # Snappy response between distinct gestures
   max_history: 30  # Maximum frames to keep in history
   
 # Visualization Settings

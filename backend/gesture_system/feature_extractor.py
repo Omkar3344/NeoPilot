@@ -117,27 +117,33 @@ class FeatureExtractor:
         extended = []
         wrist = landmarks[self.WRIST]
         
-        # === THUMB (most complex due to different axis) ===
+        # === THUMB (scale-invariant so open-palm vs tucked-thumb stays reliable
+        #     no matter how near or far the hand is from the camera) ===
         thumb_tip = landmarks[self.THUMB_TIP]
         thumb_mcp = landmarks[self.THUMB_MCP]
         thumb_ip = landmarks[self.THUMB_IP]
         index_mcp = landmarks[self.INDEX_MCP]
-        
-        # Method 1: Compare thumb tip to MCP distance from wrist
-        thumb_tip_dist = np.linalg.norm(thumb_tip - wrist)
-        thumb_mcp_dist = np.linalg.norm(thumb_mcp - wrist)
-        thumb_extended_dist = thumb_tip_dist > thumb_mcp_dist * 1.2
-        
-        # Method 2: Thumb should be away from index MCP (not folded in)
-        thumb_to_index_dist = np.linalg.norm(thumb_tip - index_mcp)
-        thumb_extended_spread = thumb_to_index_dist > 0.08
-        
-        # Method 3: Check X-axis distance (thumb extends sideways)
-        thumb_extended_x = abs(thumb_tip[0] - wrist[0]) > 0.07
-        
-        # Thumb is extended if at least 2 of 3 methods confirm
-        thumb_votes = sum([thumb_extended_dist, thumb_extended_spread, thumb_extended_x])
-        thumb_extended = thumb_votes >= 2
+        middle_mcp = landmarks[self.MIDDLE_MCP]
+
+        # Palm size normaliser (wrist -> middle knuckle)
+        palm_size = np.linalg.norm(middle_mcp - wrist) + 1e-6
+
+        # Signal 1: tip reaches farther from the wrist than the thumb MCP (ratio)
+        thumb_reaches = (
+            np.linalg.norm(thumb_tip - wrist) > np.linalg.norm(thumb_mcp - wrist) * 1.15
+        )
+
+        # Signal 2: tip splayed away from the index knuckle, relative to palm size
+        thumb_splayed = (np.linalg.norm(thumb_tip - index_mcp) / palm_size) > 0.55
+
+        # Signal 3: thumb is straight (angle at the IP joint near 180 degrees)
+        tv1 = thumb_mcp - thumb_ip
+        tv2 = thumb_tip - thumb_ip
+        tcos = np.dot(tv1, tv2) / (np.linalg.norm(tv1) * np.linalg.norm(tv2) + 1e-6)
+        thumb_straight = np.degrees(np.arccos(np.clip(tcos, -1.0, 1.0))) > 150
+
+        # Extended if at least 2 of the 3 scale-invariant signals agree
+        thumb_extended = sum([thumb_reaches, thumb_splayed, thumb_straight]) >= 2
         extended.append(thumb_extended)
         
         # === OTHER FINGERS (simpler - they extend vertically) ===
@@ -152,26 +158,26 @@ class FeatureExtractor:
             tip = landmarks[tip_idx]
             pip = landmarks[pip_idx]
             mcp = landmarks[mcp_idx]
-            
-            # Method 1: Tip should be above MCP (lower Y value)
-            extended_vertical = tip[1] < mcp[1] - 0.03
-            
-            # Method 2: Tip should be far from wrist
-            tip_wrist_dist = np.linalg.norm(tip - wrist)
-            mcp_wrist_dist = np.linalg.norm(mcp - wrist)
-            extended_distance = tip_wrist_dist > mcp_wrist_dist * 1.1
-            
-            # Method 3: Check if finger is straight (angle-based)
-            # Calculate angle at PIP joint
+
+            # Signal 1 (orientation independent): finger is STRAIGHT.
+            # Angle at the PIP joint (mcp-pip-tip) is near 180 deg when extended,
+            # and small when the finger is curled into the palm.
             v1 = mcp - pip
             v2 = tip - pip
             cos_angle = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2) + 1e-6)
             angle = np.degrees(np.arccos(np.clip(cos_angle, -1.0, 1.0)))
-            extended_angle = angle > 140  # Finger is straight if angle > 140 degrees
-            
-            # Finger is extended if at least 2 methods confirm
-            finger_votes = sum([extended_vertical, extended_distance, extended_angle])
-            finger_extended = finger_votes >= 2
+            is_straight = angle > 150
+
+            # Signal 2 (orientation independent): the TIP reaches farther from the
+            # wrist than the PIP. A curled finger folds the tip back toward the
+            # palm, so the tip ends up closer to the wrist than the pip.
+            tip_wrist_dist = np.linalg.norm(tip - wrist)
+            pip_wrist_dist = np.linalg.norm(pip - wrist)
+            tip_beyond_pip = tip_wrist_dist > pip_wrist_dist * 1.05
+
+            # Both robust signals must agree -> reliable finger counting regardless
+            # of how the hand is rotated in view.
+            finger_extended = is_straight and tip_beyond_pip
             extended.append(finger_extended)
         
         return extended

@@ -20,72 +20,72 @@ const GestureGuide = () => {
       name: 'Stop / Hover',
       icon: Hand,
       color: 'text-orange-400',
-      description: '🖐 Open palm with fingers spread apart',
-      details: 'All fingers extended and separated - Hover in place or takeoff',
+      description: '🖐 Open palm — all 5 fingers extended',
+      details: 'Hold your open hand up to hover in place',
       command: 'stop'
     },
     {
       name: 'Land',
       icon: CircleDot,
       color: 'text-red-400',
-      description: '👌 OK sign - thumb & index circle',
-      details: 'Thumb and index form circle, other 3 fingers extended',
+      description: '✊ Fist — all fingers closed',
+      details: 'Make a fist to bring the drone down to land',
       command: 'land'
     },
     {
       name: 'Go Forward',
-      icon: ThumbsUp,
+      icon: ArrowUp,
       color: 'text-green-400',
-      description: '👍 Thumbs up - thumb pointing upward',
-      details: 'Closed fist with thumb extended upward',
+      description: '☝️ 1 finger — index up',
+      details: 'Point one finger up (index only)',
       command: 'go_forward'
     },
     {
       name: 'Back',
-      icon: ThumbsDown,
-      color: 'text-blue-400',
-      description: '👎 Thumbs down - thumb pointing downward',
-      details: 'Closed fist with thumb pointing down',
-      command: 'back'
-    },
-    {
-      name: 'Up (Altitude)',
-      icon: ArrowUp,
-      color: 'text-cyan-400',
-      description: '☝️ Index finger pointing up',
-      details: 'Only index finger extended upward, thumb and other fingers closed',
-      command: 'up'
-    },
-    {
-      name: 'Down (Altitude)',
       icon: ArrowDown,
-      color: 'text-purple-400',
-      description: '👇 Index finger pointing down',
-      details: 'Only index finger extended downward, thumb and other fingers closed',
-      command: 'down'
+      color: 'text-blue-400',
+      description: '✌️ 2 fingers — index + middle',
+      details: 'Hold up two fingers',
+      command: 'back'
     },
     {
       name: 'Left',
       icon: ArrowLeft,
       color: 'text-yellow-400',
-      description: '👈 Thumb pointing left',
-      details: 'Closed fist with thumb extended to the left',
+      description: '🤟 3 fingers — index + middle + ring',
+      details: 'Hold up three fingers',
       command: 'left'
     },
     {
       name: 'Right',
       icon: ArrowRight,
       color: 'text-pink-400',
-      description: '👉 Thumb pointing right',
-      details: 'Closed fist with thumb extended to the right',
+      description: '🖖 4 fingers — no thumb',
+      details: 'Hold up four fingers with the thumb tucked in',
       command: 'right'
+    },
+    {
+      name: 'Up (Altitude)',
+      icon: ThumbsUp,
+      color: 'text-cyan-400',
+      description: '👍 Thumbs up',
+      details: 'Closed fist with thumb pointing up — climb',
+      command: 'up'
+    },
+    {
+      name: 'Down (Altitude)',
+      icon: ThumbsDown,
+      color: 'text-purple-400',
+      description: '👎 Thumbs down',
+      details: 'Closed fist with thumb pointing down — descend',
+      command: 'down'
     },
     {
       name: 'Reset Drone',
       icon: RotateCcw,
       color: 'text-emerald-400',
-      description: '✌️ Peace sign - index & middle finger up',
-      details: 'Index and middle fingers extended upward, other fingers closed',
+      description: '👌 OK sign — thumb + index circle',
+      details: 'Thumb and index form a circle, other 3 fingers extended',
       command: 'reset'
     }
   ];
@@ -98,8 +98,8 @@ const GestureGuide = () => {
           <h3 className="text-lg font-semibold text-slate-200">Hand Gestures (9 Commands)</h3>
         </div>
         <p className="text-sm text-slate-400 leading-relaxed">
-          Position your hand clearly in front of the camera. Make distinct gestures 
-          and hold for 1 second for accurate recognition. Improved detection system!
+          Count-based gestures for rock-solid detection. Hold your hand anywhere in
+          the camera view and count fingers for movement — no aiming for a tiny box.
         </p>
       </div>
 
@@ -134,9 +134,9 @@ const GestureGuide = () => {
             <h4 className="font-semibold text-blue-400 mb-1">Pro Tips</h4>
             <ul className="text-sm text-slate-300 space-y-1">
               <li>• Ensure good lighting for better recognition</li>
-              <li>• Keep hand steady for 1-2 seconds</li>
-              <li>• Position hand in the center guide box</li>
-              <li>• Confidence threshold is set to 70%</li>
+              <li>• Hold each pose for about a second</li>
+              <li>• Your hand can be anywhere in the frame</li>
+              <li>• Movement = finger count (1→forward, 2→back, 3→left, 4→right)</li>
             </ul>
           </div>
         </div>
