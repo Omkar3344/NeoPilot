@@ -186,14 +186,21 @@ class TemporalSmoother:
             'history_size': len(self.gesture_history)
         }
     
-    def adjust_sensitivity(self, sensitivity: str):
+    def adjust_sensitivity(self, sensitivity: str, preset: Optional[Dict] = None):
         """
         Adjust sensitivity level
         
         Args:
             sensitivity: 'low', 'medium', or 'high'
+            preset: Optional values from config.yaml's `sensitivity` section
+                (min_confidence, consistency_frames, cooldown_time). When
+                given they are used; otherwise the built-in defaults below.
         """
-        if sensitivity == 'low':
+        if preset:
+            self.min_confidence = preset.get('min_confidence', self.min_confidence)
+            self.consistency_frames = preset.get('consistency_frames', self.consistency_frames)
+            self.cooldown_time = preset.get('cooldown_time', self.cooldown_time)
+        elif sensitivity == 'low':
             self.min_confidence = 0.8
             self.consistency_frames = 8
             self.cooldown_time = 1.0

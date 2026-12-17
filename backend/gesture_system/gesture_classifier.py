@@ -28,16 +28,25 @@ class GestureClassifier:
     - RESET:      OK sign 👌    (thumb + index pinch, other three extended)
     """
     
-    UP = 'up'                    # Index finger up (other fingers closed)
-    DOWN = 'down'                # Index finger down (other fingers closed)
-    BACK = 'back'                # Thumbs down
-    GO_FORWARD = 'go_forward'    # Thumbs up
-    LAND = 'land'                # OK sign (thumb + index circle)
-    STOP = 'stop'                # Open palm (all fingers extended)
-    LEFT = 'left'                # Thumb pointing left
-    RIGHT = 'right'              # Thumb pointing right
-    RESET = 'reset'              # Peace sign (index + middle up)
-    
+    UP = 'up'                    # Thumbs up (other fingers closed)
+    DOWN = 'down'                # Thumbs down (other fingers closed)
+    BACK = 'back'                # 2 fingers (index + middle)
+    GO_FORWARD = 'go_forward'    # 1 finger (index)
+    LAND = 'land'                # Fist (thumb tucked)
+    STOP = 'stop'                # Open palm (all 5 fingers extended)
+    LEFT = 'left'                # 3 fingers (index + middle + ring)
+    RIGHT = 'right'              # 4 fingers, thumb tucked
+    RESET = 'reset'              # OK sign (thumb + index circle)
+
+    # Thumb-tip to index-tip distance (palm lengths) below which it's a pinch
+    PINCH_RATIO = 0.45
+    # Middle/ring/pinky must all reach at least this far in an OK sign; a fist
+    # curls them back to ~0.7, while an OK sign keeps them out at >= ~1.15
+    OK_MIN_REACH = 1.0
+    # |y| of the thumb's own direction: below the low end it points sideways,
+    # above the high end it points clearly up/down
+    THUMB_VERTICAL_RAMP = (0.4, 0.7)
+
     def __init__(self):
         """Initialize gesture classifier"""
         self.gesture_labels = {
@@ -65,9 +74,15 @@ class GestureClassifier:
         Classify gesture based on extracted features using count-based rules.
 
         Strategy: identify WHICH fingers are extended (a very reliable MediaPipe
-        signal) and map distinct poses to commands. Thumb direction is only used
-        to separate thumbs-up from thumbs-down; it is never used to tell the four
-        movement commands apart (that was the old, fragile design).
+        signal) and map distinct poses to commands. The thumb's pointing
+        direction only separates thumbs-up from thumbs-down, and only once the
+        thumb is confirmed to be out of the fist.
+
+        Confidence is no longer a fixed number: each finger has a graded score
+        (0 = curled, 1 = extended), and the confidence reflects how clear-cut
+        the least certain finger is. A half-bent finger or a thumb in between
+        tucked and out gives a low confidence, which the temporal smoother's
+        min_confidence then rejects instead of firing a command.
 
         Args:
             features: Dictionary of extracted hand features
@@ -75,73 +90,91 @@ class GestureClassifier:
         Returns:
             Tuple of (gesture_name, confidence)
         """
-        fingers_extended = features['fingers_extended']
-        thumb_direction = features.get('thumb_direction', {'x': 0, 'y': 0, 'z': 0})
-        finger_distances = features['finger_distances']
+        thumb_s, index_s, middle_s, ring_s, pinky_s = features['finger_scores']
+        thumb_out = thumb_s >= 0.5
+        index_ext, middle_ext, ring_ext, pinky_ext = (
+            s >= 0.5 for s in (index_s, middle_s, ring_s, pinky_s))
+        finger_certainty = [self._certainty(s) for s in (index_s, middle_s, ring_s, pinky_s)]
+
         palm_size = features.get('palm_size', 0.0) or 1e-6
-
-        # Individual finger states [thumb, index, middle, ring, pinky]
-        thumb_ext, index_ext, middle_ext, ring_ext, pinky_ext = fingers_extended
-        non_thumb_count = sum([index_ext, middle_ext, ring_ext, pinky_ext])
-
-        thumb_x = thumb_direction['x']
-        thumb_y = thumb_direction['y']  # <0 pointing up, >0 pointing down (image coords)
-
-        # Scale-invariant ratio: dividing by palm size makes the pinch threshold
-        # work whether the hand is close to or far from the camera.
-        thumb_index_ratio = finger_distances.get('thumb_index_distance', 1.0) / palm_size
+        pinch_ratio = features['finger_distances'].get('thumb_index_distance', 1.0) / palm_size
 
         # Priority order: most specific / distinct poses first.
 
-        # 1. RESET (👌 OK sign) - thumb & index pinched into a circle, other 3 out.
-        #    Checked first because the three extended fingers would otherwise look
-        #    like the "3 fingers" LEFT pose.
-        if thumb_index_ratio < 0.55 and middle_ext and ring_ext and pinky_ext and not index_ext:
-            self._update_count(self.RESET)
-            return self.RESET, 0.95
+        # 1. RESET (OK sign) - thumb & index pinched into a circle, other three
+        #    out. Checked first because the three raised fingers would otherwise
+        #    look like a partial LEFT pose. A fist also brings the thumb tip
+        #    near the index tip, so the other three must actually reach out.
+        #    Their reach is used rather than "extended", because in an OK sign
+        #    they are often relaxed and bent at the PIP joint.
+        other_reach = min(features['finger_reach'][1:])
+        if pinch_ratio < self.PINCH_RATIO and not index_ext and other_reach > self.OK_MIN_REACH:
+            confidence = self._confidence(
+                self._ramp(self.PINCH_RATIO - pinch_ratio, 0.0, 0.10),
+                self._ramp(other_reach, self.OK_MIN_REACH, self.OK_MIN_REACH + 0.10))
+            return self._result(self.RESET, confidence)
 
         # 2. Four fingers up -> the thumb decides STOP vs RIGHT:
         #      - thumb ALSO out  = all 5 fingers  = STOP (open palm)
         #      - thumb tucked in = only 4 fingers = RIGHT
+        #    The thumb's certainty counts, so a thumb half-way between the two
+        #    gives a low confidence rather than a coin-flip take-off.
         if index_ext and middle_ext and ring_ext and pinky_ext:
-            if thumb_ext:
-                self._update_count(self.STOP)         # 🖐 Open palm (5 fingers)
-                return self.STOP, 0.96
-            self._update_count(self.RIGHT)            # 🖖 4 fingers, thumb tucked
-            return self.RIGHT, 0.94
+            confidence = self._confidence(*finger_certainty, self._certainty(thumb_s))
+            return self._result(self.STOP if thumb_out else self.RIGHT, confidence)
 
-        # 3. Closed hand (no fingers up) -> UP / DOWN / LAND, decided by the
-        #    thumb's pointing direction rather than the (unreliable) thumb-extended
-        #    flag. This is what made thumbs-up/down misfire before.
-        if non_thumb_count == 0:
-            if thumb_y < -0.30 and abs(thumb_y) > abs(thumb_x):
-                self._update_count(self.UP)           # 👍 Thumbs up
-                return self.UP, 0.95
-            if thumb_y > 0.30 and abs(thumb_y) > abs(thumb_x):
-                self._update_count(self.DOWN)         # 👎 Thumbs down
-                return self.DOWN, 0.95
-            self._update_count(self.LAND)             # ✊ Fist
-            return self.LAND, 0.94
+        # 3. Closed hand (no fingers up) -> UP / DOWN / LAND.
+        #    UP/DOWN need the thumb to be clearly OUT of the fist and pointing
+        #    up or down along its own axis. Previously only the wrist->thumb
+        #    direction was checked, and in an upright fist the tucked thumb sits
+        #    above the wrist, so a fist (LAND) was read as thumbs up.
+        if not (index_ext or middle_ext or ring_ext or pinky_ext):
+            if thumb_out:
+                thumb_y = features['thumb_vector']['y']  # <0 up, >0 down (image coords)
+                vertical = self._ramp(abs(thumb_y), *self.THUMB_VERTICAL_RAMP)
+                if abs(thumb_y) < self.THUMB_VERTICAL_RAMP[0]:
+                    return None, 0.0  # thumb out sideways: not a defined gesture
+                confidence = self._confidence(*finger_certainty, self._certainty(thumb_s), vertical)
+                return self._result(self.UP if thumb_y < 0 else self.DOWN, confidence)
+            confidence = self._confidence(*finger_certainty, self._certainty(thumb_s))
+            return self._result(self.LAND, confidence)
 
         # 4. Finger-count movement poses (thumb state ignored for tolerance).
+        confidence = self._confidence(*finger_certainty)
         # 1 finger (index) -> FORWARD
         if index_ext and not middle_ext and not ring_ext and not pinky_ext:
-            self._update_count(self.GO_FORWARD)
-            return self.GO_FORWARD, 0.94
+            return self._result(self.GO_FORWARD, confidence)
 
         # 2 fingers (index + middle) -> BACK
         if index_ext and middle_ext and not ring_ext and not pinky_ext:
-            self._update_count(self.BACK)
-            return self.BACK, 0.94
+            return self._result(self.BACK, confidence)
 
         # 3 fingers (index + middle + ring) -> LEFT
         if index_ext and middle_ext and ring_ext and not pinky_ext:
-            self._update_count(self.LEFT)
-            return self.LEFT, 0.94
+            return self._result(self.LEFT, confidence)
 
         # No clear gesture detected
         return None, 0.0
-    
+
+    @staticmethod
+    def _ramp(value: float, low: float, high: float) -> float:
+        """Map value linearly onto 0..1 between low and high (clamped)."""
+        return float(np.clip((value - low) / (high - low), 0.0, 1.0))
+
+    @staticmethod
+    def _certainty(score: float) -> float:
+        """How far a 0..1 finger score is from the undecided midpoint (0..1)."""
+        return abs(2.0 * score - 1.0)
+
+    @staticmethod
+    def _confidence(*certainties: float) -> float:
+        """Confidence 0.5..1.0, set by the least certain signal."""
+        return 0.5 + 0.5 * min(certainties)
+
+    def _result(self, gesture: str, confidence: float) -> Tuple[str, float]:
+        self._update_count(gesture)
+        return gesture, round(float(confidence), 3)
+
     def _update_count(self, gesture: str):
         """Update classification statistics"""
         if gesture in self.classification_counts:

@@ -57,29 +57,63 @@ class FeatureExtractor:
             self.PINKY_MCP
         ]
     
-    def extract_features(self, landmarks: np.ndarray) -> Dict:
+    # Ramp end-points for the graded finger/thumb scores (0 = clearly curled /
+    # tucked, 1 = clearly extended / out). Chosen from measured MediaPipe output
+    # on real photos (see backend/tests): curled fingers have PIP angles below
+    # ~75 deg and tip/PIP reach below ~0.8; extended fingers are above ~165 deg
+    # and ~1.25. The ramps sit in the empty gap between, so a pose that lands
+    # in the middle is reported as uncertain instead of being forced either way.
+    FINGER_ANGLE_RAMP = (100.0, 160.0)   # PIP joint angle, degrees
+    FINGER_REACH_RAMP = (0.90, 1.20)     # |tip-wrist| / |pip-wrist|
+    # Thumb tip distance from the wrist and from the index knuckle, both in
+    # palm lengths. In a fist the tip stays <= ~1.12 from the wrist and
+    # <= ~0.35 from the index knuckle. An open palm in video (tracking) mode
+    # measures down to ~1.28 and ~0.47; a thumbs-up is >= ~1.4 and ~0.8.
+    # Both must pass, so a thumb tucked across the palm (far from the index
+    # knuckle but close to the wrist) still counts as tucked.
+    THUMB_WRIST_RAMP = (1.10, 1.30)
+    THUMB_INDEX_MCP_RAMP = (0.36, 0.46)
+
+    def extract_features(self, landmarks: np.ndarray, image_size=None) -> Dict:
         """
         Extract comprehensive features from hand landmarks
-        
+
         Args:
-            landmarks: Array of shape (21, 3) containing hand landmarks
-            
+            landmarks: Array of shape (21, 3) of MediaPipe normalized landmarks
+                (x, y in [0, 1] of image width/height, z on roughly the x scale)
+            image_size: Optional (width, height) of the frame. MediaPipe
+                normalizes x and y by different amounts, so on a 640x480 frame
+                a horizontal distance is under-counted by 25% relative to a
+                vertical one and geometry changes as the hand rotates. Passing
+                the frame size rescales to pixels so angles and ratios are true.
+
         Returns:
             Dictionary containing all extracted features
         """
         features = {}
-        
-        # Basic landmark features
+
+        # Basic landmark features (kept in MediaPipe's normalized coordinates)
         features['raw_landmarks'] = landmarks.flatten()
         features['wrist_position'] = {
             'x': landmarks[self.WRIST][0],
             'y': landmarks[self.WRIST][1],
             'z': landmarks[self.WRIST][2]
         }
-        
-        # Finger extension features (improved accuracy)
-        features['fingers_extended'] = self._get_fingers_extended(landmarks)
+
+        # All geometry below uses aspect-correct coordinates
+        if image_size is not None:
+            width, height = image_size
+            landmarks = landmarks * np.array([width, height, width], dtype=float)
+
+        # Graded finger scores (0..1) and the boolean view of them
+        features['finger_scores'] = self._get_finger_scores(landmarks)
+        features['thumb_out_score'] = features['finger_scores'][0]
+        features['fingers_extended'] = [s >= 0.5 for s in features['finger_scores']]
         features['extended_count'] = sum(features['fingers_extended'])
+        # Reach of each non-thumb finger (tip vs PIP distance from the wrist)
+        features['finger_reach'] = self._get_finger_reach(landmarks)
+        # Direction the thumb itself points (MCP -> tip), for thumbs up/down
+        features['thumb_vector'] = self._get_thumb_vector(landmarks)
         
         # Finger angles
         features['finger_angles'] = self._get_finger_angles(landmarks)
@@ -107,81 +141,62 @@ class FeatureExtractor:
         
         return features
     
-    def _get_fingers_extended(self, landmarks: np.ndarray) -> List[bool]:
-        """
-        Determine which fingers are extended with improved accuracy
-        
-        Returns:
-            List of 5 booleans [thumb, index, middle, ring, pinky]
-        """
-        extended = []
+    @staticmethod
+    def _ramp(value: float, low: float, high: float) -> float:
+        """Map value linearly onto 0..1 between low and high (clamped)."""
+        return float(np.clip((value - low) / (high - low), 0.0, 1.0))
+
+    def _get_finger_reach(self, landmarks: np.ndarray) -> List[float]:
+        """|tip - wrist| / |pip - wrist| for index, middle, ring, pinky."""
         wrist = landmarks[self.WRIST]
-        
-        # === THUMB (scale-invariant so open-palm vs tucked-thumb stays reliable
-        #     no matter how near or far the hand is from the camera) ===
+        reach = []
+        for tip_idx, pip_idx in [(self.INDEX_TIP, self.INDEX_PIP),
+                                 (self.MIDDLE_TIP, self.MIDDLE_PIP),
+                                 (self.RING_TIP, self.RING_PIP),
+                                 (self.PINKY_TIP, self.PINKY_PIP)]:
+            pip_dist = np.linalg.norm(landmarks[pip_idx] - wrist) + 1e-6
+            reach.append(float(np.linalg.norm(landmarks[tip_idx] - wrist) / pip_dist))
+        return reach
+
+    def _get_finger_scores(self, landmarks: np.ndarray) -> List[float]:
+        """
+        Graded extension score per finger, 0 (curled) .. 1 (extended).
+
+        Returns:
+            [thumb, index, middle, ring, pinky]. For the thumb the score means
+            "thumb is out, away from the fist" rather than "thumb is straight":
+            a thumb wrapped over curled fingers can still be fairly straight,
+            which is what made an upright fist read as a thumbs-up.
+        """
+        wrist = landmarks[self.WRIST]
+        palm_size = np.linalg.norm(landmarks[self.MIDDLE_MCP] - wrist) + 1e-6
+
+        # Thumb: the tip has to be far from both the wrist and the index knuckle
         thumb_tip = landmarks[self.THUMB_TIP]
-        thumb_mcp = landmarks[self.THUMB_MCP]
-        thumb_ip = landmarks[self.THUMB_IP]
-        index_mcp = landmarks[self.INDEX_MCP]
-        middle_mcp = landmarks[self.MIDDLE_MCP]
+        tip_to_wrist = np.linalg.norm(thumb_tip - wrist) / palm_size
+        tip_to_index_mcp = np.linalg.norm(thumb_tip - landmarks[self.INDEX_MCP]) / palm_size
+        thumb_score = min(self._ramp(tip_to_wrist, *self.THUMB_WRIST_RAMP),
+                          self._ramp(tip_to_index_mcp, *self.THUMB_INDEX_MCP_RAMP))
+        scores = [thumb_score]
 
-        # Palm size normaliser (wrist -> middle knuckle)
-        palm_size = np.linalg.norm(middle_mcp - wrist) + 1e-6
+        # Other fingers: straight at the PIP joint AND tip reaching past the PIP
+        reach = self._get_finger_reach(landmarks)
+        for (tip_idx, pip_idx, mcp_idx), finger_reach in zip(
+                [(self.INDEX_TIP, self.INDEX_PIP, self.INDEX_MCP),
+                 (self.MIDDLE_TIP, self.MIDDLE_PIP, self.MIDDLE_MCP),
+                 (self.RING_TIP, self.RING_PIP, self.RING_MCP),
+                 (self.PINKY_TIP, self.PINKY_PIP, self.PINKY_MCP)], reach):
+            angle = self._calculate_angle(landmarks[mcp_idx], landmarks[pip_idx], landmarks[tip_idx])
+            scores.append(min(self._ramp(angle, *self.FINGER_ANGLE_RAMP),
+                              self._ramp(finger_reach, *self.FINGER_REACH_RAMP)))
+        return scores
 
-        # Signal 1: tip reaches farther from the wrist than the thumb MCP (ratio)
-        thumb_reaches = (
-            np.linalg.norm(thumb_tip - wrist) > np.linalg.norm(thumb_mcp - wrist) * 1.15
-        )
+    def _get_thumb_vector(self, landmarks: np.ndarray) -> Dict[str, float]:
+        """Unit vector along the thumb (MCP -> tip). y < 0 points up in image."""
+        direction = landmarks[self.THUMB_TIP] - landmarks[self.THUMB_MCP]
+        direction = direction / (np.linalg.norm(direction) + 1e-6)
+        return {'x': float(direction[0]), 'y': float(direction[1]), 'z': float(direction[2])}
 
-        # Signal 2: tip splayed away from the index knuckle, relative to palm size
-        thumb_splayed = (np.linalg.norm(thumb_tip - index_mcp) / palm_size) > 0.55
-
-        # Signal 3: thumb is straight (angle at the IP joint near 180 degrees)
-        tv1 = thumb_mcp - thumb_ip
-        tv2 = thumb_tip - thumb_ip
-        tcos = np.dot(tv1, tv2) / (np.linalg.norm(tv1) * np.linalg.norm(tv2) + 1e-6)
-        thumb_straight = np.degrees(np.arccos(np.clip(tcos, -1.0, 1.0))) > 150
-
-        # Extended if at least 2 of the 3 scale-invariant signals agree
-        thumb_extended = sum([thumb_reaches, thumb_splayed, thumb_straight]) >= 2
-        extended.append(thumb_extended)
-        
-        # === OTHER FINGERS (simpler - they extend vertically) ===
-        finger_data = [
-            (self.INDEX_TIP, self.INDEX_PIP, self.INDEX_MCP),
-            (self.MIDDLE_TIP, self.MIDDLE_PIP, self.MIDDLE_MCP),
-            (self.RING_TIP, self.RING_PIP, self.RING_MCP),
-            (self.PINKY_TIP, self.PINKY_PIP, self.PINKY_MCP)
-        ]
-        
-        for tip_idx, pip_idx, mcp_idx in finger_data:
-            tip = landmarks[tip_idx]
-            pip = landmarks[pip_idx]
-            mcp = landmarks[mcp_idx]
-
-            # Signal 1 (orientation independent): finger is STRAIGHT.
-            # Angle at the PIP joint (mcp-pip-tip) is near 180 deg when extended,
-            # and small when the finger is curled into the palm.
-            v1 = mcp - pip
-            v2 = tip - pip
-            cos_angle = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2) + 1e-6)
-            angle = np.degrees(np.arccos(np.clip(cos_angle, -1.0, 1.0)))
-            is_straight = angle > 150
-
-            # Signal 2 (orientation independent): the TIP reaches farther from the
-            # wrist than the PIP. A curled finger folds the tip back toward the
-            # palm, so the tip ends up closer to the wrist than the pip.
-            tip_wrist_dist = np.linalg.norm(tip - wrist)
-            pip_wrist_dist = np.linalg.norm(pip - wrist)
-            tip_beyond_pip = tip_wrist_dist > pip_wrist_dist * 1.05
-
-            # Both robust signals must agree -> reliable finger counting regardless
-            # of how the hand is rotated in view.
-            finger_extended = is_straight and tip_beyond_pip
-            extended.append(finger_extended)
-        
-        return extended
-    
     def _get_finger_angles(self, landmarks: np.ndarray) -> Dict[str, float]:
         """Calculate angles for each finger"""
         angles = {}
