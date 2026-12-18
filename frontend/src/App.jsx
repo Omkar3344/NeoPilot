@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Canvas, useThree, useFrame } from '@react-three/fiber';
-import { OrbitControls, PerspectiveCamera, Grid, Text, Line, Environment } from '@react-three/drei';
+import { OrbitControls, PerspectiveCamera, Grid, Line, Environment } from '@react-three/drei';
 import { motion, AnimatePresence, useDragControls } from 'framer-motion';
 import * as THREE from 'three';
 import { EffectComposer, Bloom, Vignette, SMAA } from '@react-three/postprocessing';
@@ -8,6 +8,7 @@ import DroneModel from './components/DroneModel';
 import Scenery from './components/Scenery';
 import StudioEnvironment from './components/StudioEnvironment';
 import FlightHUD from './components/hud/FlightHUD';
+import DebugAxes from './components/DebugAxes';
 import WebcamFeed from './components/WebcamFeed';
 import TelemetryPanel from './components/TelemetryPanel';
 import GestureGuide from './components/GestureGuide';
@@ -23,7 +24,8 @@ import {
   Maximize2,
   Minimize2,
   Move,
-  Gauge
+  Gauge,
+  Axis3d
 } from 'lucide-react';
 
 // Drone speed presets exposed in the UI
@@ -223,6 +225,26 @@ function App() {
   const [realisticBackground, setRealisticBackground] = useState(false);
   const [isCameraDetached, setIsCameraDetached] = useState(false);
   const [speedMultiplier, setSpeedMultiplier] = useState(1.0);
+  // Developer axis guides: hidden by default, choice remembered between visits
+  const [showAxes, setShowAxes] = useState(() => {
+    try { return localStorage.getItem('neopilot.showAxes') === '1'; } catch { return false; }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('neopilot.showAxes', showAxes ? '1' : '0'); } catch { /* storage unavailable */ }
+  }, [showAxes]);
+
+  // G toggles the axis guides (ignored while typing in a text field)
+  useEffect(() => {
+    const onKey = (event) => {
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) return;
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === 'g' || event.key === 'G') setShowAxes((v) => !v);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const wsRef = useRef(null);
   const pressedKeysRef = useRef(new Set());
@@ -484,7 +506,7 @@ function App() {
   return (
     <div className="h-screen flex flex-col bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white overflow-hidden">
       {/* Header */}
-      <header className="flex-none flex items-center justify-between p-4 bg-slate-800/50 backdrop-blur-md border-b border-slate-700/50">
+      <header className="flex-none flex flex-wrap gap-x-4 gap-y-2 items-center justify-between p-4 bg-slate-800/50 backdrop-blur-md border-b border-slate-700/50">
         <div className="flex items-center space-x-4">
           <div className="flex items-center space-x-2">
             <Gamepad2 className="h-8 w-8 text-cyan-400" />
@@ -503,10 +525,10 @@ function App() {
           </div>
         </div>
 
-        <div className="flex items-center space-x-4">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <button
             onClick={() => setShowCameraModal(true)}
-            className={`flex items-center space-x-2 px-3 py-2 rounded-lg transition-colors text-sm ${
+            className={`flex items-center space-x-2 px-3 py-2 rounded-lg transition-colors text-sm whitespace-nowrap ${
               cameraSource === 'phone'
                 ? 'bg-orange-500/20 text-orange-400 border border-orange-500/30'
                 : 'bg-slate-700 text-slate-400 border border-slate-600 hover:bg-slate-600'
@@ -572,7 +594,7 @@ function App() {
           
           <button
             onClick={() => setRealisticBackground(!realisticBackground)}
-            className={`px-4 py-2 rounded-lg transition-colors ${
+            className={`px-4 py-2 rounded-lg transition-colors whitespace-nowrap ${
               realisticBackground 
                 ? 'bg-green-500/20 text-green-400 border border-green-500/30' 
                 : 'bg-slate-700 text-slate-400 border border-slate-600'
@@ -580,6 +602,19 @@ function App() {
             title={realisticBackground ? 'Realistic Environment' : 'Grid Environment'}
           >
             {realisticBackground ? '🌍 Realistic' : '📐 Grid'}
+          </button>
+
+          <button
+            onClick={() => setShowAxes((v) => !v)}
+            className={`p-2 rounded-lg transition-colors ${
+              showAxes
+                ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                : 'bg-slate-700 text-slate-400 border border-slate-600 hover:bg-slate-600'
+            }`}
+            title={showAxes ? 'Hide axis guides (G)' : 'Show axis guides (G)'}
+            aria-pressed={showAxes}
+          >
+            <Axis3d className="h-5 w-5" />
           </button>
           
           {/* Drone Speed Selector */}
@@ -603,7 +638,7 @@ function App() {
 
           <button
             onClick={resetDrone}
-            className="px-4 py-2 bg-red-500/20 text-red-400 border border-red-500/30 rounded-lg hover:bg-red-500/30 transition-colors"
+            className="px-4 py-2 bg-red-500/20 text-red-400 border border-red-500/30 rounded-lg hover:bg-red-500/30 transition-colors whitespace-nowrap"
           >
             Reset Drone
           </button>
@@ -714,112 +749,9 @@ function App() {
               />
             )}
             
-            {/* Axis Indicators - 3D Arrows */}
-            {/* X-axis (Red) - Left/Right */}
-            <mesh position={[15, 0.1, 0]} rotation={[0, 0, -Math.PI / 2]}>
-              <coneGeometry args={[0.3, 1, 8]} />
-              <meshStandardMaterial color="#ef4444" emissive="#ef4444" emissiveIntensity={0.5} />
-            </mesh>
-            <mesh position={[7.5, 0.05, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.08, 0.08, 15, 16]} />
-              <meshStandardMaterial color="#ef4444" emissive="#ef4444" emissiveIntensity={0.3} />
-            </mesh>
-            
-            {/* Z-axis (Blue) - Forward/Back */}
-            <mesh position={[0, 0.1, 15]} rotation={[0, 0, 0]}>
-              <coneGeometry args={[0.3, 1, 8]} />
-              <meshStandardMaterial color="#3b82f6" emissive="#3b82f6" emissiveIntensity={0.5} />
-            </mesh>
-            <mesh position={[0, 0.05, 7.5]} rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.08, 0.08, 15, 16]} />
-              <meshStandardMaterial color="#3b82f6" emissive="#3b82f6" emissiveIntensity={0.3} />
-            </mesh>
-            
-            {/* Y-axis (Green) - Altitude */}
-            <mesh position={[0, 15, 0]} rotation={[0, 0, 0]}>
-              <coneGeometry args={[0.3, 1, 8]} />
-              <meshStandardMaterial color="#10b981" emissive="#10b981" emissiveIntensity={0.5} />
-            </mesh>
-            <mesh position={[0, 7.5, 0]}>
-              <cylinderGeometry args={[0.08, 0.08, 15, 16]} />
-              <meshStandardMaterial color="#10b981" emissive="#10b981" emissiveIntensity={0.3} />
-            </mesh>
-            
-            {/* Coordinate System Labels - Enhanced with better styling */}
-            <Text
-              position={[16, 1, 0]}
-              rotation={[0, 0, 0]}
-              fontSize={1.5}
-              color="#ef4444"
-              anchorX="center"
-              anchorY="middle"
-              outlineWidth={0.1}
-              outlineColor="#000000"
-            >
-              RIGHT (+X)
-            </Text>
-            <Text
-              position={[-16, 1, 0]}
-              rotation={[0, 0, 0]}
-              fontSize={1.5}
-              color="#ef4444"
-              anchorX="center"
-              anchorY="middle"
-              outlineWidth={0.1}
-              outlineColor="#000000"
-            >
-              LEFT (-X)
-            </Text>
-            <Text
-              position={[0, 1, 16]}
-              rotation={[0, 0, 0]}
-              fontSize={1.5}
-              color="#3b82f6"
-              anchorX="center"
-              anchorY="middle"
-              outlineWidth={0.1}
-              outlineColor="#000000"
-            >
-              FORWARD (+Z)
-            </Text>
-            <Text
-              position={[0, 1, -16]}
-              rotation={[0, 0, 0]}
-              fontSize={1.5}
-              color="#3b82f6"
-              anchorX="center"
-              anchorY="middle"
-              outlineWidth={0.1}
-              outlineColor="#000000"
-            >
-              BACK (-Z)
-            </Text>
-            <Text
-              position={[0, 16, 0]}
-              rotation={[0, 0, 0]}
-              fontSize={1.5}
-              color="#10b981"
-              anchorX="center"
-              anchorY="middle"
-              outlineWidth={0.1}
-              outlineColor="#000000"
-            >
-              UP (+Y)
-            </Text>
-            <Text
-              position={[-13, 0.3, -13]}
-              rotation={[-Math.PI / 2, 0, 0]}
-              fontSize={2}
-              color="#60a5fa"
-              anchorX="center"
-              anchorY="middle"
-              outlineWidth={0.15}
-              outlineColor="#000000"
-              opacity={0.7}
-            >
-              NEOPILOT
-            </Text>
-            
+            {/* Developer axis guides (off by default; header button or G key) */}
+            {showAxes && <DebugAxes />}
+
             {/* Drone Model - Hide in FPV mode to prevent seeing the drone body */}
             {cameraMode !== 'first-person' && (
               <DroneModel 
