@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { EffectComposer, Bloom, Vignette, SMAA } from '@react-three/postprocessing';
 import DroneModel from './components/DroneModel';
 import Scenery from './components/Scenery';
+import StudioEnvironment from './components/StudioEnvironment';
 import WebcamFeed from './components/WebcamFeed';
 import TelemetryPanel from './components/TelemetryPanel';
 import GestureGuide from './components/GestureGuide';
@@ -672,6 +673,9 @@ function App() {
               />
             )}
             
+            {/* Studio reflections for the drone's paint, metal and glass in grid mode */}
+            {!realisticBackground && <StudioEnvironment />}
+
             {/* Full realistic outdoor environment (ground, mountains, trees, clouds) */}
             {realisticBackground && <Scenery />}
             
@@ -821,6 +825,7 @@ function App() {
                 position={droneData.position}
                 rotation={droneData.rotation}
                 isFlying={droneData.is_flying}
+                batteryLevel={droneData.battery_level}
               />
             )}
             
