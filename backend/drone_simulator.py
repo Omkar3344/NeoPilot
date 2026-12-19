@@ -102,9 +102,11 @@ class DroneSimulator:
             yaw_rad = math.radians(self.rotation["yaw"])
             heading_x = math.sin(yaw_rad)
             heading_z = math.cos(yaw_rad)
-            # Right-hand strafe vector, perpendicular to heading (points to +X when yaw=0)
-            right_x = math.cos(yaw_rad)
-            right_z = -math.sin(yaw_rad)
+            # The drone's own right, perpendicular to its heading. With Y up and
+            # the nose along +Z, the drone's right side faces -X (yaw=0), so a
+            # camera behind the drone sees "right" move to the right of the screen.
+            right_x = -math.cos(yaw_rad)
+            right_z = math.sin(yaw_rad)
 
             # --- Translation inputs ---
             fwd_input = 0
@@ -115,9 +117,9 @@ class DroneSimulator:
 
             strafe_input = 0
             if "right" in self.active_movements:
-                strafe_input += 1   # move toward +X (matches RIGHT axis label)
+                strafe_input += 1   # drone's right: -X at yaw 0 (RIGHT axis label)
             if "left" in self.active_movements:
-                strafe_input -= 1   # move toward -X (matches LEFT axis label)
+                strafe_input -= 1   # drone's left: +X at yaw 0 (LEFT axis label)
 
             vert_input = 0
             if "up" in self.active_movements:
@@ -171,6 +173,7 @@ class DroneSimulator:
             lateral_speed = self.velocity["x"] * right_x + self.velocity["z"] * right_z
             target_pitch = (fwd_speed / eff_max_speed) * self.max_tilt
             # Bank (roll) into the strafe direction
+            # Convention used by the HUD: roll < 0 means banking right
             target_roll = -(lateral_speed / eff_max_speed) * self.max_tilt
             self._ease_tilt(target_pitch, target_roll, dt)
 
@@ -311,6 +314,23 @@ class DroneSimulator:
             "message": message
         }
     
+    def knock_back(self, nx: float, ny: float, nz: float, strength: float = 6.0) -> Dict:
+        """
+        Bounce the drone away from an obstacle it hit (game mode). (nx, ny, nz)
+        points from the obstacle toward the drone. Any active movement is
+        cancelled so the pilot has to steer again after a crash.
+        """
+        if not self.is_flying:
+            return self.get_status()
+        length = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if length < 1e-6:
+            return self.get_status()
+        self.active_movements.clear()
+        self.velocity["x"] = nx / length * strength
+        self.velocity["y"] = ny / length * strength
+        self.velocity["z"] = nz / length * strength
+        return self.get_status()
+
     def stop_movement(self, direction: str):
         """Stop movement in a specific direction"""
         self.active_movements.discard(direction)

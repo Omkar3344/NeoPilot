@@ -5,13 +5,32 @@ import { GESTURE_BY_COMMAND, gestureTitle, MIN_CONFIDENCE } from './gestures';
 const WebcamFeed = ({ frame, gesture, isFlying, onDetach, onSettings, compact = false }) => {
   const imgRef = useRef(null);
   const prevFrameRef = useRef(null);
+  const seqRef = useRef(0);
+  const shownRef = useRef(0);
 
   useEffect(() => {
-    // Swap the image source directly so a new frame never re-renders the card
-    if (frame && frame !== prevFrameRef.current && imgRef.current) {
-      imgRef.current.src = frame;
-      prevFrameRef.current = frame;
-    }
+    // Swap the image source directly so a new frame never re-renders the card.
+    // Decode the new frame off-screen first: setting src straight away blanks
+    // the <img> while the JPEG decodes, which shows up as flicker.
+    if (!frame || frame === prevFrameRef.current) return;
+    prevFrameRef.current = frame;
+    const seq = ++seqRef.current;
+    const next = new Image();
+    next.src = frame;
+    next.decode()
+      .catch(() => {}) // a bad frame is skipped; the next one replaces it
+      .then(() => {
+        // Never let a slow, older frame overwrite a newer one
+        const canvas = imgRef.current;
+        if (seq > shownRef.current && canvas && next.naturalWidth) {
+          shownRef.current = seq;
+          // Paint onto a canvas: it keeps the old picture until the new one
+          // is drawn, so there is never a blank frame in between.
+          if (canvas.width !== next.naturalWidth) canvas.width = next.naturalWidth;
+          if (canvas.height !== next.naturalHeight) canvas.height = next.naturalHeight;
+          canvas.getContext('2d').drawImage(next, 0, 0);
+        }
+      });
   }, [frame]);
 
   const command = gesture?.name || null;
@@ -51,13 +70,14 @@ const WebcamFeed = ({ frame, gesture, isFlying, onDetach, onSettings, compact = 
 
       <div className="relative flex-1 min-h-0 overflow-hidden rounded-xl border border-white/5 bg-black">
         {frame ? (
-          <img
+          <canvas
             ref={imgRef}
-            alt="Camera feed"
+            role="img"
+            aria-label="Camera feed"
+            width={640}
+            height={480}
             /* object-contain shows the full frame: the hand counts anywhere in view */
             className="h-full w-full object-contain"
-            loading="eager"
-            decoding="async"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center">

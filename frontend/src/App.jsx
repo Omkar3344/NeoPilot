@@ -13,6 +13,9 @@ import WebcamFeed from './components/WebcamFeed';
 import TelemetryPanel from './components/TelemetryPanel';
 import GestureGuide from './components/GestureGuide';
 import FlightControls from './components/FlightControls';
+import GameWorld from './components/game/GameWorld';
+import GameHUD from './components/game/GameHUD';
+import useGame from './components/game/useGame';
 import {
   Video,
   VideoOff,
@@ -46,9 +49,25 @@ const VIEW_OPTIONS = [
   { value: 'free', label: 'Free', title: 'Move the camera yourself with the mouse' },
 ];
 
+/**
+ * Main sun light. Follows the drone so its shadow (and nearby obstacles'
+ * shadows) stay sharp wherever it flies, not just around the home pad.
+ */
+function SunLight({ target, ...props }) {
+  const light = useRef();
+  useFrame(() => {
+    if (!light.current) return;
+    const [x, y, z] = target;
+    light.current.position.set(x + 20, y + 25, z + 15);
+    light.current.target.position.set(x, y, z);
+    light.current.target.updateMatrixWorld();
+  });
+  return <directionalLight ref={light} castShadow {...props} />;
+}
+
 const SCENE_OPTIONS = [
   { value: 'grid', label: 'Grid', title: 'Simple grid floor' },
-  { value: 'outdoor', label: 'Outdoor', title: 'Realistic landscape with sky and terrain' },
+  { value: 'game', label: 'Game', title: 'Game mode: realistic outdoor world with a ring course and obstacles' },
 ];
 
 const SIDEBAR_TABS = [
@@ -104,7 +123,7 @@ function IconToggle({ active, onClick, title, children }) {
 // Camera Follow Component - Enhanced with multiple camera modes
 function CameraRig({ dronePosition, follow, cameraMode, droneRotation }) {
   const { camera } = useThree();
-  const targetPosition = useRef(new THREE.Vector3(10, 12, 10));
+  const targetPosition = useRef(new THREE.Vector3(0, 6.5, -13));
   const targetLookAt = useRef(new THREE.Vector3(0, 0, 0));
   const smoothedLookAt = useRef(new THREE.Vector3(0, 0, 0));
   const prevCameraMode = useRef(cameraMode);
@@ -196,24 +215,22 @@ function CameraRig({ dronePosition, follow, cameraMode, droneRotation }) {
           
         case 'default':
         default:
-          // Default: Dynamic diagonal view that follows drone movement
-          // Offset adjusts based on drone's horizontal distance from origin
-          const droneDistFromOrigin = Math.sqrt(
-            dronePosition[0] * dronePosition[0] + 
-            dronePosition[2] * dronePosition[2]
-          );
-          
-          // Scale offset based on distance for better framing
-          const scaleFactor = Math.max(1, 1 + droneDistFromOrigin * 0.02);
-          const baseOffsetDist = 12 * scaleFactor;
-          const baseOffsetHeight = 10 * scaleFactor;
-          
+          // Follow: straight behind the drone and a little higher than Chase,
+          // looking ahead past it so you can see what's in front. Forward flies
+          // away from you and left/right match the screen.
+          const followDistance = 13;
+          const followHeight = 6.5;
+          const followLookAhead = 8;
           baseOffset = new THREE.Vector3(
-            baseOffsetDist * 0.7, // Slight angle
-            baseOffsetHeight,
-            baseOffsetDist * 0.7
+            -Math.sin(yawRad) * followDistance,
+            followHeight,
+            -Math.cos(yawRad) * followDistance
           );
-          lookAtOffset = new THREE.Vector3(0, 0.5, 0);
+          lookAtOffset = new THREE.Vector3(
+            Math.sin(yawRad) * followLookAhead,
+            0.5,
+            Math.cos(yawRad) * followLookAhead
+          );
           lerpSpeed = 0.06;
           break;
       }
@@ -517,6 +534,7 @@ function App() {
       });
       const data = await response.json();
       setSpeedMultiplier(1.0); // reset re-initialises the drone at 1x speed
+      restartGame(); // back on the pad: the next take-off starts a fresh run
       console.log('Drone reset:', data);
     } catch (error) {
       console.error('Error resetting drone:', error);
@@ -566,6 +584,21 @@ function App() {
     switchCamera('phone', phoneIpAddress.trim());
   };
 
+  // Game mode: rings, obstacles, score and lives
+  const postDrone = (path, body) =>
+    fetch(`http://127.0.0.1:8001${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch((error) => console.error(`Error calling ${path}:`, error));
+
+  const { game, restart: restartGame } = useGame({
+    active: realisticBackground,
+    droneData,
+    onCrash: (hit) => postDrone('/drone/knockback', { x: hit.x, y: hit.y, z: hit.z }),
+    onGameOver: () => postDrone('/drone/command', { command: 'land' }),
+  });
+
   const viewValue = cameraFollow ? cameraMode : 'free';
   const setView = (id) => {
     if (id === 'free') {
@@ -602,8 +635,15 @@ function App() {
         <Segmented label="Speed" value={speedMultiplier} onChange={setDroneSpeed} options={SPEED_LEVELS} />
         <Segmented
           label="Scene"
-          value={realisticBackground ? 'outdoor' : 'grid'}
-          onChange={(v) => setRealisticBackground(v === 'outdoor')}
+          value={realisticBackground ? 'game' : 'grid'}
+          onChange={(v) => {
+            setRealisticBackground(v === 'game');
+            // Racing reads best from behind the drone, looking down the course
+            if (v === 'game') {
+              setCameraFollow(true);
+              setCameraMode('chase');
+            }
+          }}
           options={SCENE_OPTIONS}
         />
 
@@ -641,7 +681,7 @@ function App() {
             gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
             className="bg-transparent"
           >
-            <PerspectiveCamera makeDefault position={[10, 12, 10]} fov={60} far={20000} />
+            <PerspectiveCamera makeDefault position={[0, 6.5, -13]} fov={60} far={20000} />
 
             {/* Atmospheric depth haze (realistic mode only) */}
             {realisticBackground && <fog attach="fog" args={['#c4d0d8', 140, 820]} />}
@@ -669,10 +709,13 @@ function App() {
             
             {/* Enhanced Lighting - Better atmosphere */}
             <ambientLight intensity={realisticBackground ? 0.8 : 0.6} />
-            <directionalLight 
-              position={[20, 25, 15]} 
+            <SunLight
+              target={[
+                droneData.position.x || 0,
+                droneData.position.y || 0,
+                droneData.position.z || 0
+              ]}
               intensity={realisticBackground ? 2.0 : 1.5}
-              castShadow
               shadow-mapSize-width={2048}
               shadow-mapSize-height={2048}
               shadow-camera-far={60}
@@ -701,7 +744,19 @@ function App() {
             {!realisticBackground && <StudioEnvironment />}
 
             {/* Full realistic outdoor environment (ground, mountains, trees, clouds) */}
-            {realisticBackground && <Scenery />}
+            {realisticBackground && <Scenery clearCourse />}
+
+            {/* Game mode course: rings, towers, mines */}
+            {realisticBackground && (
+              <GameWorld
+                game={game}
+                dronePosition={[
+                  droneData.position.x || 0,
+                  droneData.position.y || 0,
+                  droneData.position.z || 0
+                ]}
+              />
+            )}
             
             {/* Ground Plane - Only for grid mode */}
             {!realisticBackground && (
@@ -792,6 +847,8 @@ function App() {
             cameraMode={cameraMode}
             cameraFollow={cameraFollow}
           />
+
+          {realisticBackground && <GameHUD game={game} onPlayAgain={resetDrone} />}
 
           {/* Floating camera: drag by its title bar, resize from the corner */}
           {showWebcam && isCameraDetached && (

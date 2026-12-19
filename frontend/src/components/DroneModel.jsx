@@ -237,7 +237,9 @@ const DroneModel = ({ position, rotation, isFlying, batteryLevel = 100 }) => {
     }
     const toRad = Math.PI / 180;
     s.pitch = damp(s.pitch, (rotation.pitch || 0) * toRad, 6, dt);
-    s.roll = damp(s.roll, (rotation.roll || 0) * toRad, 6, dt);
+    // Sim roll < 0 = banking right. The drone's right side is -X, which a
+    // positive rotation about the nose (+Z) axis lowers, hence the minus.
+    s.roll = damp(s.roll, -(rotation.roll || 0) * toRad, 6, dt);
     s.yaw = damp(s.yaw, (rotation.yaw || 0) * toRad, 6, dt);
 
     const airborne = smoothstep(LANDED_HEIGHT + 0.02, LANDED_HEIGHT + 0.6, s.pos.y);

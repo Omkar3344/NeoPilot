@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Instances, Instance, Clouds, Cloud } from '@react-three/drei';
 import * as THREE from 'three';
+import { inCourseCorridor } from './game/course';
 
 // Small deterministic PRNG so the world looks the same every run
 function mulberry32(seed) {
@@ -33,8 +34,11 @@ function scatter(count, innerRadius, outerRadius, rand) {
 const GREENS = ['#3f6b2b', '#4a7c2f', '#5a8a3a', '#356024', '#619a45'];
 
 // A field of low-poly conifer trees (trunk + foliage) rendered via instancing
-function Trees({ rand }) {
-  const trees = useMemo(() => scatter(110, 22, 340, rand), [rand]);
+function Trees({ rand, clearCourse }) {
+  const trees = useMemo(
+    () => scatter(140, 22, 340, rand).filter((t) => !(clearCourse && inCourseCorridor(t.x, t.z))),
+    [rand, clearCourse]
+  );
 
   return (
     <group>
@@ -70,8 +74,11 @@ function Trees({ rand }) {
 }
 
 // Scattered boulders for ground detail
-function Rocks({ rand }) {
-  const rocks = useMemo(() => scatter(55, 18, 320, rand), [rand]);
+function Rocks({ rand, clearCourse }) {
+  const rocks = useMemo(
+    () => scatter(70, 18, 320, rand).filter((r) => !(clearCourse && inCourseCorridor(r.x, r.z))),
+    [rand, clearCourse]
+  );
   return (
     <Instances limit={rocks.length} castShadow receiveShadow>
       <icosahedronGeometry args={[0.6, 0]} />
@@ -163,15 +170,44 @@ function LandingPad() {
  * scattered trees & rocks, drifting clouds and a landing pad. Kept lightweight
  * via instancing so it runs alongside the webcam/gesture pipeline.
  */
-export default function Scenery() {
+// Speckled grass texture drawn once on a canvas, tiled across the ground
+function useGrassTexture() {
+  return useMemo(() => {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#4a7c2f';
+    ctx.fillRect(0, 0, size, size);
+    const rand = mulberry32(4242);
+    for (let i = 0; i < 14000; i++) {
+      const hue = 85 + rand() * 30;
+      const sat = 30 + rand() * 25;
+      const light = 20 + rand() * 18;
+      ctx.fillStyle = `hsl(${hue}, ${sat}%, ${light}%)`;
+      ctx.fillRect(rand() * size, rand() * size, 1 + rand() * 1.5, 2 + rand() * 3);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(700, 700);
+    tex.anisotropy = 8;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }, []);
+}
+
+export default function Scenery({ clearCourse = false }) {
   const rand = useMemo(() => mulberry32(1337), []);
+  const grass = useGrassTexture();
 
   return (
     <group>
       {/* Grassy ground */}
       <mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
         <planeGeometry args={[4000, 4000]} />
-        <meshStandardMaterial color="#4a7c2f" roughness={0.98} metalness={0.0} />
+        <meshStandardMaterial map={grass} roughness={0.98} metalness={0.0} />
       </mesh>
 
       {/* Subtle darker undergrowth patch under the tree line for depth */}
@@ -182,8 +218,8 @@ export default function Scenery() {
 
       <LandingPad />
       <Mountains rand={rand} />
-      <Trees rand={rand} />
-      <Rocks rand={rand} />
+      <Trees rand={rand} clearCourse={clearCourse} />
+      <Rocks rand={rand} clearCourse={clearCourse} />
 
       {/* Drifting clouds high above */}
       <Clouds material={THREE.MeshBasicMaterial} position={[0, 90, 0]}>
