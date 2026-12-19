@@ -6,8 +6,13 @@ watchfiles    # required for uvicorn reload=True to hot-reload code changes
 
 # Computer vision & gesture recognition
 opencv-python
-mediapipe==0.10.14   # ships the legacy mp.solutions.hands API this project uses
+# The legacy mp.solutions.hands API this project uses was removed in 0.10.30.
+# 0.10.14 is not installable on every platform (e.g. Linux), so allow the range.
+mediapipe>=0.10.14,<0.10.30
 numpy<2              # MediaPipe's solutions API breaks under NumPy 2.x
 
 # Config
 pyyaml
+
+# Tests (run: python -m pytest tests)
+pytest
