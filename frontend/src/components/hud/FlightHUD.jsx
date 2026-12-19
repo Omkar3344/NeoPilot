@@ -54,35 +54,38 @@ const timeOfDay = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour12: f
 // ---------------------------------------------------------------------------
 // Derived telemetry: vertical speed, radar trail, link update rate
 // ---------------------------------------------------------------------------
+// Worked out during render, once per new drone update. It used to run in an
+// effect that called setState after every update (30 a second), forcing a
+// second render each time; with the 3D scene busy those piled up and React
+// warned "Maximum update depth exceeded".
 function useDerivedTelemetry(droneData) {
-  const [derived, setDerived] = useState({ vs: 0, trail: [], linkHz: 0 });
-  const mem = useRef({ alt: null, t: 0, vs: 0, trail: [], arrivals: [] });
+  const mem = useRef({ alt: null, t: 0, vs: 0, trail: [], arrivals: [], data: null, result: null });
+  const m = mem.current;
+  // Same update seen again (a re-render, or StrictMode's double render): reuse
+  if (m.data === droneData && m.result) return m.result;
+  m.data = droneData;
 
-  useEffect(() => {
-    const m = mem.current;
-    const now = performance.now();
-    const alt = droneData.altitude || 0;
-    if (m.alt !== null) {
-      const dt = (now - m.t) / 1000;
-      if (dt > 0.001) m.vs += ((alt - m.alt) / dt - m.vs) * Math.min(1, dt * 4);
-    }
-    m.alt = alt;
-    m.t = now;
+  const now = performance.now();
+  const alt = droneData.altitude || 0;
+  if (m.alt !== null) {
+    const dt = (now - m.t) / 1000;
+    if (dt > 0.001) m.vs += ((alt - m.alt) / dt - m.vs) * Math.min(1, dt * 4);
+  }
+  m.alt = alt;
+  m.t = now;
 
-    const x = droneData.position?.x || 0;
-    const z = droneData.position?.z || 0;
-    if (!droneData.is_flying && !droneData.total_distance) m.trail = [];
-    const last = m.trail[m.trail.length - 1];
-    if (droneData.is_flying && (!last || Math.hypot(last.x - x, last.z - z) > 0.4)) {
-      m.trail = [...m.trail.slice(-149), { x, z }];
-    }
+  const x = droneData.position?.x || 0;
+  const z = droneData.position?.z || 0;
+  if (!droneData.is_flying && !droneData.total_distance) m.trail = [];
+  const last = m.trail[m.trail.length - 1];
+  if (droneData.is_flying && (!last || Math.hypot(last.x - x, last.z - z) > 0.4)) {
+    m.trail = [...m.trail.slice(-149), { x, z }];
+  }
 
-    m.arrivals = m.arrivals.filter((t0) => now - t0 < 1000);
-    m.arrivals.push(now);
-    setDerived({ vs: Math.abs(m.vs) < 0.05 ? 0 : m.vs, trail: m.trail, linkHz: m.arrivals.length });
-  }, [droneData]);
-
-  return derived;
+  m.arrivals = m.arrivals.filter((t0) => now - t0 < 1000);
+  m.arrivals.push(now);
+  m.result = { vs: Math.abs(m.vs) < 0.05 ? 0 : m.vs, trail: m.trail, linkHz: m.arrivals.length };
+  return m.result;
 }
 
 // ---------------------------------------------------------------------------
