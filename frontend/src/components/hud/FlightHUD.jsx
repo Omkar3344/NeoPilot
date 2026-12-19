@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowUp, ArrowDown, ArrowLeft, ArrowRight, ChevronsUp, ChevronsDown,
-  Hand, PlaneLanding, PlaneTakeoff, RotateCcw, AlertTriangle, Home,
+  Hand, PlaneLanding, PlaneTakeoff, RotateCcw, AlertTriangle, Home, Undo2, Redo2,
 } from 'lucide-react';
 import { HeadingTape, VerticalTape, VerticalSpeedBar, AttitudeIndicator, PitchLadder, Radar } from './instruments';
 import './hud.css';
@@ -24,16 +24,18 @@ const FPV_FOV = 60;                 // vertical field of view of the 3D camera (
 
 const COMMANDS = {
   go_forward: { label: 'FORWARD', hint: '1 finger', icon: ArrowUp },
-  back: { label: 'BACKWARD', hint: '2 fingers', icon: ArrowDown },
-  left: { label: 'STRAFE LEFT', hint: '3 fingers', icon: ArrowLeft },
-  right: { label: 'STRAFE RIGHT', hint: '4 fingers', icon: ArrowRight },
-  up: { label: 'ASCEND', hint: 'thumbs up', icon: ChevronsUp },
+  back: { label: 'BACK', hint: '2 fingers', icon: ArrowDown },
+  left: { label: 'LEFT', hint: '3 fingers', icon: ArrowLeft },
+  right: { label: 'RIGHT', hint: '4 fingers', icon: ArrowRight },
+  turn_left: { label: 'TURN LEFT', hint: 'pinky', icon: Undo2 },
+  turn_right: { label: 'TURN RIGHT', hint: 'rock sign', icon: Redo2 },
+  up: { label: 'CLIMB', hint: 'thumbs up', icon: ChevronsUp },
   down: { label: 'DESCEND', hint: 'thumbs down', icon: ChevronsDown },
   stop: { label: 'HOVER', hint: 'open palm', icon: Hand },
   land: { label: 'LAND', hint: 'fist', icon: PlaneLanding },
   reset: { label: 'RESET', hint: 'OK sign', icon: RotateCcw },
 };
-const TAKEOFF = { label: 'TAKEOFF', hint: 'open palm', icon: PlaneTakeoff };
+const TAKEOFF = { label: 'TAKE OFF', hint: 'open palm', icon: PlaneTakeoff };
 
 const SPEED_MODES = [
   { value: 0.5, label: 'SLOW' }, { value: 1, label: 'NORMAL' },
@@ -42,7 +44,7 @@ const SPEED_MODES = [
 const speedModeLabel = (m) =>
   SPEED_MODES.reduce((best, s) => (Math.abs(s.value - m) < Math.abs(best.value - m) ? s : best)).label;
 
-const CAMERA_LABELS = { default: 'ORBIT', 'first-person': 'FPV', chase: 'CHASE', cinematic: 'CINEMA', 'top-down': 'TOP' };
+const CAMERA_LABELS = { default: 'FOLLOW', 'first-person': 'FPV', chase: 'CHASE', cinematic: 'ORBIT', 'top-down': 'TOP' };
 
 const pad2 = (n) => String(Math.floor(Math.max(0, n))).padStart(2, '0');
 const clock = (s) => `${pad2(s / 60)}:${pad2(s % 60)}`;
@@ -52,35 +54,38 @@ const timeOfDay = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour12: f
 // ---------------------------------------------------------------------------
 // Derived telemetry: vertical speed, radar trail, link update rate
 // ---------------------------------------------------------------------------
+// Worked out during render, once per new drone update. It used to run in an
+// effect that called setState after every update (30 a second), forcing a
+// second render each time; with the 3D scene busy those piled up and React
+// warned "Maximum update depth exceeded".
 function useDerivedTelemetry(droneData) {
-  const [derived, setDerived] = useState({ vs: 0, trail: [], linkHz: 0 });
-  const mem = useRef({ alt: null, t: 0, vs: 0, trail: [], arrivals: [] });
+  const mem = useRef({ alt: null, t: 0, vs: 0, trail: [], arrivals: [], data: null, result: null });
+  const m = mem.current;
+  // Same update seen again (a re-render, or StrictMode's double render): reuse
+  if (m.data === droneData && m.result) return m.result;
+  m.data = droneData;
 
-  useEffect(() => {
-    const m = mem.current;
-    const now = performance.now();
-    const alt = droneData.altitude || 0;
-    if (m.alt !== null) {
-      const dt = (now - m.t) / 1000;
-      if (dt > 0.001) m.vs += ((alt - m.alt) / dt - m.vs) * Math.min(1, dt * 4);
-    }
-    m.alt = alt;
-    m.t = now;
+  const now = performance.now();
+  const alt = droneData.altitude || 0;
+  if (m.alt !== null) {
+    const dt = (now - m.t) / 1000;
+    if (dt > 0.001) m.vs += ((alt - m.alt) / dt - m.vs) * Math.min(1, dt * 4);
+  }
+  m.alt = alt;
+  m.t = now;
 
-    const x = droneData.position?.x || 0;
-    const z = droneData.position?.z || 0;
-    if (!droneData.is_flying && !droneData.total_distance) m.trail = [];
-    const last = m.trail[m.trail.length - 1];
-    if (droneData.is_flying && (!last || Math.hypot(last.x - x, last.z - z) > 0.4)) {
-      m.trail = [...m.trail.slice(-149), { x, z }];
-    }
+  const x = droneData.position?.x || 0;
+  const z = droneData.position?.z || 0;
+  if (!droneData.is_flying && !droneData.total_distance) m.trail = [];
+  const last = m.trail[m.trail.length - 1];
+  if (droneData.is_flying && (!last || Math.hypot(last.x - x, last.z - z) > 0.4)) {
+    m.trail = [...m.trail.slice(-149), { x, z }];
+  }
 
-    m.arrivals = m.arrivals.filter((t0) => now - t0 < 1000);
-    m.arrivals.push(now);
-    setDerived({ vs: Math.abs(m.vs) < 0.05 ? 0 : m.vs, trail: m.trail, linkHz: m.arrivals.length });
-  }, [droneData]);
-
-  return derived;
+  m.arrivals = m.arrivals.filter((t0) => now - t0 < 1000);
+  m.arrivals.push(now);
+  m.result = { vs: Math.abs(m.vs) < 0.05 ? 0 : m.vs, trail: m.trail, linkHz: m.arrivals.length };
+  return m.result;
 }
 
 // ---------------------------------------------------------------------------
@@ -98,10 +103,10 @@ function useEventCallouts(droneData) {
     prev.current = { flying, mult, dist };
     if (!p) return;
     let next = null;
-    if (p.dist > 0 && dist === 0) next = { title: 'SYSTEM RESET', sub: 'returned to home pad' };
-    else if (!p.flying && flying) next = { title: 'TAKEOFF', sub: 'motors armed · climbing to hover' };
-    else if (p.flying && !flying) next = { title: 'TOUCHDOWN', sub: 'motors disarmed' };
-    else if (p.mult !== mult) next = { title: `${speedModeLabel(mult)} MODE`, sub: `thrust ×${mult.toFixed(2)}` };
+    if (p.dist > 0 && dist === 0) next = { title: 'SYSTEM RESET', sub: 'back on the home pad' };
+    else if (!p.flying && flying) next = { title: 'TAKE OFF', sub: 'climbing to hover height' };
+    else if (p.flying && !flying) next = { title: 'TOUCHDOWN', sub: 'landed safely' };
+    else if (p.mult !== mult) next = { title: `${speedModeLabel(mult)} MODE`, sub: `speed set to ×${mult.toFixed(2)}` };
     if (next) setCallout({ ...next, id: performance.now() });
   }, [flying, mult, dist]);
 
@@ -118,7 +123,7 @@ function useEventCallouts(droneData) {
 // Panels
 // ---------------------------------------------------------------------------
 function historyLabel(entry, older) {
-  if (entry.gesture === 'stop' && (!older || older.gesture === 'land' || older.gesture === 'reset')) return 'TAKEOFF';
+  if (entry.gesture === 'stop' && (!older || older.gesture === 'land' || older.gesture === 'reset')) return 'TAKE OFF';
   return COMMANDS[entry.gesture]?.label ?? entry.gesture.toUpperCase();
 }
 
@@ -150,11 +155,11 @@ function GestureCallout({ gesture, isFlying, history }) {
           </div>
         </div>
         <div style={{ minWidth: 0 }}>
-          <div className="hud-label">Gesture input</div>
+          <div className="hud-label">Gesture</div>
           <motion.div key={meta?.label ?? 'standby'} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18 }} className="hud-glow"
               style={{ fontSize: 21, fontWeight: 800, letterSpacing: '0.08em', lineHeight: 1.15, color: meta ? '#e6fbff' : 'rgba(230,251,255,0.42)', whiteSpace: 'nowrap' }}>
-              {meta ? meta.label : 'STANDBY'}
+              {meta ? meta.label : 'NO HAND'}
           </motion.div>
           <div className="hud-num" style={{ fontSize: 11, color: meta && !confident ? AMBER : LABEL, marginTop: 2 }}>
             {meta ? `${meta.hint} · ${Math.round(confidence * 100)}%` : 'show a hand to the camera'}
@@ -167,7 +172,7 @@ function GestureCallout({ gesture, isFlying, history }) {
 
       {history.length > 0 && (
         <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid rgba(34,211,238,0.14)' }}>
-          <div className="hud-label" style={{ marginBottom: 3 }}>Command log</div>
+          <div className="hud-label" style={{ marginBottom: 3 }}>Recent commands</div>
           <AnimatePresence initial={false}>
             {history.map((h, i) => (
               <motion.div key={`${h.timestamp}-${h.gesture}`} initial={{ opacity: 0, x: -14 }} animate={{ opacity: 1 - i * 0.18, x: 0 }}
@@ -199,8 +204,8 @@ function SystemsPanel({ droneData, isConnected, linkHz, cameraLabel }) {
   const flying = !!droneData.is_flying;
   const battery = droneData.battery_level ?? 100;
   const status = !isConnected
-    ? { text: 'NO LINK', color: RED }
-    : flying ? { text: 'AIRBORNE', color: CYAN } : { text: 'GROUNDED', color: '#94a3b8' };
+    ? { text: 'OFFLINE', color: RED }
+    : flying ? { text: 'FLYING', color: CYAN } : { text: 'ON GROUND', color: '#94a3b8' };
   const battColor = battery < 20 ? RED : battery < 50 ? AMBER : GREEN;
   const litCells = Math.ceil(battery / 10);
   const signal = !isConnected ? 0 : linkHz >= 15 ? 4 : linkHz >= 8 ? 3 : linkHz >= 3 ? 2 : 1;
@@ -222,15 +227,14 @@ function SystemsPanel({ droneData, isConnected, linkHz, cameraLabel }) {
           <span style={{ fontSize: 13, fontWeight: 800, letterSpacing: '0.2em', color: status.color }}>{status.text}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span className="hud-num" style={{ fontSize: 10, color: LABEL }}>{isConnected ? `${linkHz} HZ` : '-- HZ'}</span>
-          <SignalBars level={signal} />
+                    <SignalBars level={signal} />
         </div>
       </div>
 
       <div>
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
           <span className="hud-label">Battery</span>
-          <span className="hud-num" style={{ fontSize: 11, color: LABEL }}>EST {flying ? clock((battery / 100) * BATTERY_SECONDS) : '--:--'}</span>
+          <span className="hud-num" style={{ fontSize: 11, color: LABEL }}>{flying ? `~${clock((battery / 100) * BATTERY_SECONDS)} left` : 'full charge'}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
           <div style={{ display: 'flex', gap: 2, flex: 1 }}>
@@ -243,11 +247,9 @@ function SystemsPanel({ droneData, isConnected, linkHz, cameraLabel }) {
         </div>
       </div>
 
-      <Row label="Flight time">T+ {clock(droneData.flight_time || 0)}</Row>
-      <Row label="Distance">{(droneData.total_distance || 0).toFixed(1)} m</Row>
-      <Row label="Mode">
-        <span style={{ color: mult > 1.5 ? AMBER : '#e6fbff' }}>{speedModeLabel(mult)} ×{mult.toFixed(2)}</span>
-        <span style={{ color: LABEL }}> · CAM {cameraLabel}</span>
+      <Row label="Flight time">{clock(droneData.flight_time || 0)}</Row>
+      <Row label="Speed mode">
+        <span style={{ color: mult > 1.5 ? AMBER : '#e6fbff' }}>{speedModeLabel(mult)}</span>
       </Row>
     </div>
   );
@@ -257,10 +259,10 @@ function Alerts({ isConnected, droneData }) {
   const flying = !!droneData.is_flying;
   const battery = droneData.battery_level ?? 100;
   let alert = null;
-  if (!isConnected) alert = { tone: RED, title: 'SIGNAL LOST', sub: 'reconnecting to flight computer', blink: true };
+  if (!isConnected) alert = { tone: RED, title: 'BACKEND OFFLINE', sub: 'start the backend, retrying every 3 s', blink: true };
   else if (flying && battery < 10) alert = { tone: RED, title: 'CRITICAL BATTERY', sub: 'land immediately', blink: true };
-  else if (flying && battery < 20) alert = { tone: AMBER, title: 'LOW BATTERY', sub: 'return to home', blink: true };
-  else if (!flying) alert = { tone: CYAN, title: 'READY FOR TAKEOFF', sub: 'show an open palm to launch', icon: PlaneTakeoff };
+  else if (flying && battery < 20) alert = { tone: AMBER, title: 'LOW BATTERY', sub: 'head home and land soon', blink: true };
+  else if (!flying) alert = { tone: CYAN, title: 'READY FOR TAKEOFF', sub: 'show an open palm (or press Space) to take off', icon: PlaneTakeoff };
 
   return (
     <AnimatePresence>
@@ -346,17 +348,15 @@ const FlightHUD = ({ droneData, gesture, isConnected, cameraMode, cameraFollow }
   })).reverse();
 
   const homeDist = Math.hypot(pos.x || 0, pos.z || 0);
-  const homeBearing = (Math.atan2(-(pos.x || 0), -(pos.z || 0)) * 180) / Math.PI;
 
   return (
     <div className="hud-root" ref={rootRef}>
       <div className="hud-vignette" />
-      <div className="hud-scanlines" />
-      {['tl', 'tr', 'bl', 'br'].map((c) => <div key={c} className={`hud-corner ${c}`} />)}
+            {['tl', 'tr', 'bl', 'br'].map((c) => <div key={c} className={`hud-corner ${c}`} />)}
 
       {/* Heading */}
       <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)' }}>
-        <HeadingTape heading={rot.yaw || 0} width={Math.round(Math.min(440, viewWidth * 0.42))} />
+        <HeadingTape heading={-(rot.yaw || 0)} width={Math.round(Math.min(440, viewWidth * 0.42))} />
       </div>
 
       {/* Status alert under the compass */}
@@ -379,19 +379,19 @@ const FlightHUD = ({ droneData, gesture, isConnected, cameraMode, cameraFollow }
 
       {/* Speed tape (left) */}
       <div style={{ position: 'absolute', top: '50%', left: `calc(50% - ${tapeOffset}px)`, transform: 'translateY(-50%)', textAlign: 'right' }}>
-        <div className="hud-label" style={{ marginBottom: 4 }}>GND SPD · m/s</div>
+        <div className="hud-label" style={{ marginBottom: 4 }}>SPEED · m/s</div>
         <VerticalTape value={droneData.speed || 0} side="left" height={tapeHeight} span={20} minor={1} major={5} min={0} />
         <div className="hud-num" style={{ fontSize: 11, color: LABEL, marginTop: 4 }}>{((droneData.speed || 0) * 3.6).toFixed(0)} km/h</div>
       </div>
 
       {/* Altitude tape + vertical speed (right) */}
       <div style={{ position: 'absolute', top: '50%', right: `calc(50% - ${tapeOffset}px)`, transform: 'translateY(-50%)' }}>
-        <div className="hud-label" style={{ marginBottom: 4 }}>ALT · m</div>
+        <div className="hud-label" style={{ marginBottom: 4 }}>ALTITUDE · m</div>
         <div style={{ display: 'flex', gap: 4 }}>
           <VerticalTape value={droneData.altitude || 0} side="right" height={tapeHeight} span={20} minor={1} major={5} min={0} groundBand />
           <VerticalSpeedBar value={vs} height={tapeHeight} />
         </div>
-        <div className="hud-num" style={{ fontSize: 11, color: vs < -0.05 ? AMBER : LABEL, marginTop: 4 }}>VS {signed(vs)} m/s</div>
+        <div className="hud-num" style={{ fontSize: 11, color: vs < -0.05 ? AMBER : LABEL, marginTop: 4 }}>CLIMB {signed(vs)} m/s</div>
       </div>
 
       {/* FPV: conformal pitch ladder. The FPV camera is gimbal-stabilised (no
@@ -413,8 +413,8 @@ const FlightHUD = ({ droneData, gesture, isConnected, cameraMode, cameraFollow }
       <div style={{ position: 'absolute', bottom: 14, left: '50%', transform: `translateX(-50%) scale(${scale})`, transformOrigin: 'bottom center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
         <AttitudeIndicator pitch={pitch} roll={roll} />
         <div className="hud-num" style={{ display: 'flex', gap: 14, fontSize: 11, color: LABEL, marginTop: -4 }}>
-          <span>PIT {signed(-pitch)}°</span>
-          <span>BNK {signed(-roll)}°</span>
+          <span>PITCH {signed(-pitch)}°</span>
+          <span>ROLL {signed(-roll)}°</span>
         </div>
       </div>
 
@@ -428,8 +428,8 @@ const FlightHUD = ({ droneData, gesture, isConnected, cameraMode, cameraFollow }
         <Radar x={pos.x || 0} z={pos.z || 0} yaw={rot.yaw || 0} trail={trail} />
         <div className="hud-num" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: LABEL, marginTop: 2 }}>
           <Home size={12} color={LABEL} />
+          <span>HOME</span>
           <span style={{ color: '#e6fbff' }}>{homeDist.toFixed(1)} m</span>
-          <span>BRG {String(Math.round(((homeBearing % 360) + 360) % 360)).padStart(3, '0')}°</span>
         </div>
       </div>
 

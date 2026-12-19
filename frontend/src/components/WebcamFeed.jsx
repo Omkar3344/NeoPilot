@@ -1,120 +1,119 @@
 import React, { useRef, useEffect } from 'react';
-import { Camera, Hand, CheckCircle, Maximize2, Minimize2 } from 'lucide-react';
+import { Camera, Hand, PictureInPicture2, Settings2 } from 'lucide-react';
+import { GESTURE_BY_COMMAND, gestureTitle, MIN_CONFIDENCE } from './gestures';
 
-const WebcamFeed = ({ frame, gesture, onDetach, isDetached, compact = false }) => {
+const WebcamFeed = ({ frame, gesture, isFlying, onDetach, onSettings, compact = false }) => {
   const imgRef = useRef(null);
   const prevFrameRef = useRef(null);
+  const seqRef = useRef(0);
+  const shownRef = useRef(0);
 
   useEffect(() => {
-    // Only update image if frame actually changed (prevents unnecessary re-renders)
-    if (frame && frame !== prevFrameRef.current && imgRef.current) {
-      imgRef.current.src = frame;
-      prevFrameRef.current = frame;
-    }
+    // Swap the image source directly so a new frame never re-renders the card.
+    // Decode the new frame off-screen first: setting src straight away blanks
+    // the <img> while the JPEG decodes, which shows up as flicker.
+    if (!frame || frame === prevFrameRef.current) return;
+    prevFrameRef.current = frame;
+    const seq = ++seqRef.current;
+    const next = new Image();
+    next.src = frame;
+    next.decode()
+      .catch(() => {}) // a bad frame is skipped; the next one replaces it
+      .then(() => {
+        // Never let a slow, older frame overwrite a newer one
+        const canvas = imgRef.current;
+        if (seq > shownRef.current && canvas && next.naturalWidth) {
+          shownRef.current = seq;
+          // Paint onto a canvas: it keeps the old picture until the new one
+          // is drawn, so there is never a blank frame in between.
+          if (canvas.width !== next.naturalWidth) canvas.width = next.naturalWidth;
+          if (canvas.height !== next.naturalHeight) canvas.height = next.naturalHeight;
+          canvas.getContext('2d').drawImage(next, 0, 0);
+        }
+      });
   }, [frame]);
 
-  const handDetected = !!(gesture && gesture.name);
-  const confidence = gesture && gesture.confidence ? Math.round(gesture.confidence * 100) : 0;
-  const gestureLabel = handDetected ? gesture.name.replace(/_/g, ' ') : null;
+  const command = gesture?.name || null;
+  const confidence = gesture?.confidence ?? 0;
+  const confident = confidence >= MIN_CONFIDENCE;
+  const meta = command ? GESTURE_BY_COMMAND[command] : null;
 
   return (
-    <div className={`${compact ? 'p-2' : 'p-4'} bg-slate-900/30 h-full flex flex-col`}>
-      <div className="flex items-center justify-between mb-2 flex-shrink-0">
-        <div className="flex items-center space-x-2">
-          <Camera className="h-5 w-5 text-cyan-400" />
-          <span className="text-base font-semibold text-slate-200">Hand Gesture Camera</span>
-        </div>
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-1">
-            <div className={`w-2 h-2 rounded-full ${handDetected ? 'bg-cyan-400' : 'bg-green-500'} animate-pulse`}></div>
-            <span className={`text-xs font-medium ${handDetected ? 'text-cyan-400' : 'text-green-400'}`}>
-              {handDetected ? 'TRACKING' : 'LIVE'}
+    <div className={`${compact ? 'p-2' : 'p-4 pb-3'} h-full flex flex-col`}>
+      {!compact && (
+        <div className="mb-2.5 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold text-slate-100">Hand camera</span>
+            <span className={`flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+              frame ? 'bg-emerald-400/10 text-emerald-300' : 'bg-slate-700/60 text-slate-400'
+            }`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${frame ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+              {frame ? 'Live' : 'Off'}
             </span>
           </div>
-          {onDetach && (
-            <button
-              onClick={onDetach}
-              className="p-1 rounded text-slate-400 hover:text-cyan-400 hover:bg-slate-700/50 transition-colors"
-              title={isDetached ? 'Dock camera' : 'Pop out camera'}
-            >
-              {isDetached ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="relative flex-1 min-h-0">
-        <div className="w-full h-full bg-slate-950 rounded-xl overflow-hidden border-2 border-slate-700/50 shadow-xl flex items-center justify-center">
-          {frame ? (
-            <img
-              ref={imgRef}
-              alt="Webcam Feed"
-              /* object-contain shows the FULL frame uncropped so your hand is
-                 detectable anywhere in view, not just a small center box */
-              className="w-full h-full object-contain"
-              loading="eager"
-              decoding="async"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <div className="text-center">
-                <Camera className="h-12 w-12 text-slate-700 mx-auto mb-3" />
-                <p className="text-base text-slate-400 font-medium">No camera feed</p>
-                <p className="text-sm text-slate-600 mt-1">Check camera connection</p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Full-frame active-zone guide — the WHOLE view is the detection area */}
-        {frame && (
-          <div className="absolute inset-0 pointer-events-none p-1">
-            {/* Corner brackets pushed to the edges to signal the full frame is active */}
-            <div className={`absolute top-1 left-1 w-10 h-10 border-t-2 border-l-2 rounded-tl-lg transition-colors ${handDetected ? 'border-cyan-400/80' : 'border-slate-400/40'}`}></div>
-            <div className={`absolute top-1 right-1 w-10 h-10 border-t-2 border-r-2 rounded-tr-lg transition-colors ${handDetected ? 'border-cyan-400/80' : 'border-slate-400/40'}`}></div>
-            <div className={`absolute bottom-1 left-1 w-10 h-10 border-b-2 border-l-2 rounded-bl-lg transition-colors ${handDetected ? 'border-cyan-400/80' : 'border-slate-400/40'}`}></div>
-            <div className={`absolute bottom-1 right-1 w-10 h-10 border-b-2 border-r-2 rounded-br-lg transition-colors ${handDetected ? 'border-cyan-400/80' : 'border-slate-400/40'}`}></div>
-
-            {/* Detection status pill */}
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
-              {handDetected ? (
-                <div className="bg-cyan-500/90 backdrop-blur-md rounded-full px-4 py-1.5 shadow-lg border border-cyan-300/40">
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle className="h-4 w-4 text-white" />
-                    <span className="text-xs text-white font-semibold capitalize">{gestureLabel}</span>
-                    <span className="text-xs text-cyan-100 font-mono">{confidence}%</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-slate-800/80 backdrop-blur-md rounded-full px-4 py-1.5 shadow-lg border border-slate-500/30">
-                  <div className="flex items-center space-x-2">
-                    <Hand className="h-4 w-4 text-slate-300" />
-                    <span className="text-xs text-slate-200 font-medium">Show your hand anywhere in view</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Tips section — hidden in compact/detached mode to save space */}
-      {!compact && (
-        <div className="mt-3 space-y-1.5 flex-shrink-0">
-          <div className="flex items-start space-x-2 text-xs">
-            <CheckCircle className="h-4 w-4 text-green-400 mt-0.5 flex-shrink-0" />
-            <span className="text-slate-400">Your hand works anywhere in the frame — no need to aim for a box</span>
-          </div>
-          <div className="flex items-start space-x-2 text-xs">
-            <CheckCircle className="h-4 w-4 text-green-400 mt-0.5 flex-shrink-0" />
-            <span className="text-slate-400">Good lighting + palm toward the camera improves counting</span>
-          </div>
-          <div className="flex items-start space-x-2 text-xs">
-            <CheckCircle className="h-4 w-4 text-green-400 mt-0.5 flex-shrink-0" />
-            <span className="text-slate-400">Hold a pose briefly — count fingers for movement</span>
+          <div className="flex items-center gap-1">
+            {onSettings && (
+              <button onClick={onSettings} title="Camera source" aria-label="Camera source"
+                className="rounded-md p-1.5 text-slate-400 hover:bg-white/5 hover:text-slate-100">
+                <Settings2 className="h-4 w-4" />
+              </button>
+            )}
+            {onDetach && (
+              <button onClick={onDetach} title="Pop out camera" aria-label="Pop out camera"
+                className="rounded-md p-1.5 text-slate-400 hover:bg-white/5 hover:text-slate-100">
+                <PictureInPicture2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
       )}
+
+      <div className="relative flex-1 min-h-0 overflow-hidden rounded-xl border border-white/5 bg-black">
+        {frame ? (
+          <canvas
+            ref={imgRef}
+            role="img"
+            aria-label="Camera feed"
+            width={640}
+            height={480}
+            /* object-contain shows the full frame: the hand counts anywhere in view */
+            className="h-full w-full object-contain"
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center">
+            <Camera className="mb-2 h-8 w-8 text-slate-600" />
+            <p className="text-sm font-medium text-slate-300">Waiting for the camera</p>
+            <p className="mt-1 text-xs text-slate-500">Start the backend, or pick a camera source with the gear icon.</p>
+          </div>
+        )}
+
+        {frame && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 p-2.5">
+            {meta ? (
+              <div className="flex items-center gap-2.5 rounded-lg bg-slate-950/80 px-3 py-2 backdrop-blur-md ring-1 ring-white/10">
+                <span className="text-xl leading-none" aria-hidden>{meta.emoji}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-sm font-semibold text-white">{gestureTitle(command, isFlying)}</span>
+                    <span className={`text-[11px] font-medium tabular-nums ${confident ? 'text-cyan-300' : 'text-amber-300'}`}>
+                      {confident ? `${Math.round(confidence * 100)}%` : 'Hold steady…'}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
+                    <div className={`h-full rounded-full ${confident ? 'bg-cyan-400' : 'bg-amber-400'}`}
+                      style={{ width: `${Math.round(confidence * 100)}%`, transition: 'width 0.25s ease' }} />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center gap-2 rounded-lg bg-slate-950/70 px-3 py-2 backdrop-blur-md ring-1 ring-white/10">
+                <Hand className="h-4 w-4 text-slate-300" />
+                <span className="text-xs text-slate-200">Show your hand anywhere in view</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

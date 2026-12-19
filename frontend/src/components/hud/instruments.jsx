@@ -271,7 +271,8 @@ export function Radar({ x = 0, z = 0, yaw = 0, trail = [], size = 184 }) {
     const dx = wx - x;
     const dz = wz - z;
     const fwd = dx * Math.sin(yr) + dz * Math.cos(yr);
-    const rgt = dx * Math.cos(yr) - dz * Math.sin(yr);
+    // The drone's right is -X at yaw 0 (matches the simulator's strafe)
+    const rgt = -dx * Math.cos(yr) + dz * Math.sin(yr);
     return [c + rgt * s, c - fwd * s];
   };
   let [hx, hy] = project(0, 0);

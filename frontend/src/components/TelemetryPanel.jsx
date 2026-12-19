@@ -1,218 +1,115 @@
 import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Battery, 
-  Gauge, 
-  Navigation, 
-  Timer, 
-  MapPin, 
-  TrendingUp,
-  Plane,
-  RotateCw
-} from 'lucide-react';
+import { Battery, Gauge, ArrowUpFromLine, Timer, Route, Home, Plane, PlaneLanding } from 'lucide-react';
+
+/*
+ * Flight tab of the sidebar. Telemetry arrives ~30 times a second, so values
+ * are shown with a fixed number of decimals in tabular figures and are never
+ * re-mounted or re-animated per update (that is what made them flicker).
+ */
+
+const num = (v, d = 1) => (Number.isFinite(v) ? v : 0).toFixed(d);
+const clock = (s = 0) => {
+  const t = Math.max(0, Math.floor(s));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+};
+
+function Stat({ icon: Icon, label, value, unit, tone = 'text-slate-100' }) {
+  return (
+    <div className="rounded-xl bg-slate-900/50 border border-white/5 px-3.5 py-3">
+      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+        <Icon className="h-3.5 w-3.5" />
+        {label}
+      </div>
+      <div className="mt-1 flex items-baseline gap-1 tabular-nums">
+        <span className={`text-xl font-semibold ${tone}`}>{value}</span>
+        {unit && <span className="text-xs text-slate-500">{unit}</span>}
+      </div>
+    </div>
+  );
+}
+
+function Readout({ label, value, unit }) {
+  return (
+    <div className="flex-1 text-center">
+      <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="mt-0.5 text-sm font-medium text-slate-200 tabular-nums">
+        {value}
+        <span className="text-slate-500">{unit}</span>
+      </div>
+    </div>
+  );
+}
 
 const TelemetryPanel = ({ droneData }) => {
-  const formatTime = (seconds) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  const getBatteryColor = (level) => {
-    if (level > 60) return 'text-green-400';
-    if (level > 30) return 'text-yellow-400';
-    return 'text-red-400';
-  };
-
-  const telemetryItems = [
-    {
-      icon: Battery,
-      label: 'Battery',
-      value: `${droneData.battery_level}%`,
-      color: getBatteryColor(droneData.battery_level),
-      progress: droneData.battery_level
-    },
-    {
-      icon: Gauge,
-      label: 'Speed',
-      value: `${droneData.speed} m/s`,
-      color: 'text-blue-400'
-    },
-    {
-      icon: Navigation,
-      label: 'Altitude',
-      value: `${droneData.altitude} m`,
-      color: 'text-purple-400'
-    },
-    {
-      icon: Timer,
-      label: 'Flight Time',
-      value: formatTime(droneData.flight_time),
-      color: 'text-cyan-400'
-    },
-    {
-      icon: TrendingUp,
-      label: 'Distance',
-      value: `${droneData.total_distance} m`,
-      color: 'text-orange-400'
-    }
-  ];
+  const flying = !!droneData.is_flying;
+  const battery = Math.max(0, Math.min(100, droneData.battery_level ?? 100));
+  const batteryTone = battery > 50 ? 'bg-emerald-400' : battery > 20 ? 'bg-amber-400' : 'bg-rose-500';
+  const batteryText = battery > 50 ? 'text-emerald-300' : battery > 20 ? 'text-amber-300' : 'text-rose-300';
+  const pos = droneData.position || { x: 0, y: 0, z: 0 };
+  const rot = droneData.rotation || { pitch: 0, yaw: 0, roll: 0 };
+  const homeDist = Math.hypot(pos.x || 0, pos.z || 0);
+  // Compass heading: turning right increases it (the simulator's yaw is the
+  // opposite, counter-clockwise turn)
+  const heading = (((-(rot.yaw || 0)) % 360) + 360) % 360;
 
   return (
-    <div className="p-4 h-full overflow-y-auto">
-      {/* Flight Status */}
-      <div className="mb-6">
-        <motion.div 
-          className={`flex items-center space-x-3 p-4 rounded-lg border ${
-            droneData.is_flying 
-              ? 'bg-green-500/10 border-green-500/30 text-green-400' 
-              : 'bg-slate-700/50 border-slate-600 text-slate-400'
-          }`}
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3 }}
-        >
-          <motion.div
-            animate={droneData.is_flying ? { 
-              rotate: [0, 10, -10, 0],
-              y: [0, -5, 0]
-            } : {}}
-            transition={{ 
-              duration: 2, 
-              repeat: droneData.is_flying ? Infinity : 0,
-              ease: "easeInOut"
-            }}
-          >
-            <Plane className="h-5 w-5" />
-          </motion.div>
-          <div>
-            <motion.div 
-              className="font-semibold"
-              key={droneData.is_flying ? 'flying' : 'grounded'}
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.2 }}
-            >
-              {droneData.is_flying ? 'IN FLIGHT' : 'GROUNDED'}
-            </motion.div>
-            <div className="text-xs opacity-75">
-              {droneData.is_flying ? 'Drone is airborne' : 'Drone is on the ground'}
-            </div>
+    <div className="p-4 space-y-4">
+      {/* Status */}
+      <div
+        className={`flex items-center gap-3 rounded-xl border px-4 py-3 ${
+          flying ? 'border-cyan-400/30 bg-cyan-400/10' : 'border-white/5 bg-slate-900/50'
+        }`}
+      >
+        <div className={`grid h-9 w-9 place-items-center rounded-lg ${flying ? 'bg-cyan-400/20 text-cyan-300' : 'bg-slate-700/60 text-slate-400'}`}>
+          {flying ? <Plane className="h-5 w-5" /> : <PlaneLanding className="h-5 w-5" />}
+        </div>
+        <div className="flex-1">
+          <div className={`text-sm font-semibold ${flying ? 'text-cyan-200' : 'text-slate-200'}`}>
+            {flying ? 'Flying' : 'On the ground'}
           </div>
-        </motion.div>
-      </div>
-
-
-      {/* Telemetry Grid */}
-      <div className="space-y-4 mb-6">
-        <h3 className="text-lg font-semibold text-slate-200">Flight Telemetry</h3>
-        <div className="grid gap-4">
-          {telemetryItems.map((item, index) => {
-            const Icon = item.icon;
-            return (
-              <motion.div 
-                key={index} 
-                className="glass-panel p-4"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, delay: index * 0.05 }}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
-                    <Icon className={`h-5 w-5 ${item.color}`} />
-                    <span className="text-slate-300">{item.label}</span>
-                  </div>
-                  <motion.span 
-                    className={`font-semibold ${item.color}`}
-                    key={item.value}
-                    initial={{ scale: 1.2, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    {item.value}
-                  </motion.span>
-                </div>
-                {item.progress !== undefined && (
-                  <div className="mt-3">
-                    <div className="w-full bg-slate-700 rounded-full h-2 overflow-hidden">
-                      <motion.div 
-                        className={`h-2 rounded-full ${
-                          item.progress > 60 ? 'bg-green-500' :
-                          item.progress > 30 ? 'bg-yellow-500' : 'bg-red-500'
-                        }`}
-                        initial={{ width: 0 }}
-                        animate={{ width: `${item.progress}%` }}
-                        transition={{ duration: 0.5, ease: "easeOut" }}
-                      ></motion.div>
-                    </div>
-                  </div>
-                )}
-              </motion.div>
-            );
-          })}
+          <div className="text-xs text-slate-400">
+            {flying ? 'Show a fist to land, open palm to hover' : 'Show an open palm to take off'}
+          </div>
         </div>
       </div>
 
-      {/* Position & Rotation */}
-      <div className="space-y-4">
-        <h3 className="text-lg font-semibold text-slate-200">Position & Orientation</h3>
-        
-        {/* Position */}
-        <div className="glass-panel p-4">
-          <div className="flex items-center space-x-2 mb-3">
-            <MapPin className="h-4 w-4 text-blue-400" />
-            <span className="text-slate-300 font-medium">Position (XYZ)</span>
-          </div>
-          <div className="grid grid-cols-3 gap-2 text-sm">
-            <div className="text-center p-2 bg-slate-700/50 rounded">
-              <div className="text-slate-400">X</div>
-              <div className="text-blue-400 font-mono">
-                {droneData.position.x.toFixed(1)}
-              </div>
-            </div>
-            <div className="text-center p-2 bg-slate-700/50 rounded">
-              <div className="text-slate-400">Y</div>
-              <div className="text-green-400 font-mono">
-                {droneData.position.y.toFixed(1)}
-              </div>
-            </div>
-            <div className="text-center p-2 bg-slate-700/50 rounded">
-              <div className="text-slate-400">Z</div>
-              <div className="text-purple-400 font-mono">
-                {droneData.position.z.toFixed(1)}
-              </div>
-            </div>
-          </div>
+      {/* Battery */}
+      <div className="rounded-xl bg-slate-900/50 border border-white/5 px-3.5 py-3">
+        <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+          <span className="flex items-center gap-1.5"><Battery className="h-3.5 w-3.5" /> Battery</span>
+          <span className={`text-sm font-semibold tabular-nums ${batteryText}`}>{Math.round(battery)}%</span>
         </div>
-
-        {/* Rotation */}
-        <div className="glass-panel p-4">
-          <div className="flex items-center space-x-2 mb-3">
-            <RotateCw className="h-4 w-4 text-orange-400" />
-            <span className="text-slate-300 font-medium">Rotation (°)</span>
-          </div>
-          <div className="grid grid-cols-3 gap-2 text-sm">
-            <div className="text-center p-2 bg-slate-700/50 rounded">
-              <div className="text-slate-400">Pitch</div>
-              <div className="text-red-400 font-mono">
-                {droneData.rotation.pitch.toFixed(1)}°
-              </div>
-            </div>
-            <div className="text-center p-2 bg-slate-700/50 rounded">
-              <div className="text-slate-400">Yaw</div>
-              <div className="text-yellow-400 font-mono">
-                {droneData.rotation.yaw.toFixed(1)}°
-              </div>
-            </div>
-            <div className="text-center p-2 bg-slate-700/50 rounded">
-              <div className="text-slate-400">Roll</div>
-              <div className="text-cyan-400 font-mono">
-                {droneData.rotation.roll.toFixed(1)}°
-              </div>
-            </div>
-          </div>
+        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-700/70">
+          <div className={`h-full rounded-full ${batteryTone}`} style={{ width: `${battery}%`, transition: 'width 0.6s ease' }} />
         </div>
+      </div>
 
+      {/* Key numbers */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <Stat icon={Gauge} label="Speed" value={num(droneData.speed)} unit="m/s" />
+        <Stat icon={ArrowUpFromLine} label="Altitude" value={num(droneData.altitude)} unit="m" />
+        <Stat icon={Timer} label="Flight time" value={clock(droneData.flight_time)} />
+        <Stat icon={Route} label="Distance flown" value={num(droneData.total_distance)} unit="m" />
+      </div>
+
+      {/* Position & orientation */}
+      <div className="rounded-xl bg-slate-900/50 border border-white/5 px-3.5 py-3 space-y-3">
+        <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+          <span>Position</span>
+          <span className="flex items-center gap-1 tabular-nums"><Home className="h-3 w-3" /> {num(homeDist)} m from home</span>
+        </div>
+        <div className="flex">
+          <Readout label="X" value={num(pos.x)} unit=" m" />
+          <Readout label="Y" value={num(pos.y)} unit=" m" />
+          <Readout label="Z" value={num(pos.z)} unit=" m" />
+        </div>
+        <div className="h-px bg-white/5" />
+        <div className="text-[11px] font-medium text-slate-400">Orientation</div>
+        <div className="flex">
+          <Readout label="Heading" value={String(Math.round(heading) % 360).padStart(3, '0')} unit="°" />
+          <Readout label="Pitch" value={num(rot.pitch)} unit="°" />
+          <Readout label="Roll" value={num(rot.roll)} unit="°" />
+        </div>
       </div>
     </div>
   );

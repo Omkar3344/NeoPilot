@@ -13,7 +13,7 @@ import { Text } from '@react-three/drei';
 const DebugAxes = () => (
   <group>
     {/* Axis Indicators - 3D Arrows */}
-    {/* X-axis (Red) - Left/Right */}
+    {/* X-axis (Red) - the drone's left is +X, its right is -X */}
     <mesh position={[15, 0.1, 0]} rotation={[0, 0, -Math.PI / 2]}>
       <coneGeometry args={[0.3, 1, 8]} />
       <meshStandardMaterial color="#ef4444" emissive="#ef4444" emissiveIntensity={0.5} />
@@ -43,12 +43,13 @@ const DebugAxes = () => (
       <meshStandardMaterial color="#10b981" emissive="#10b981" emissiveIntensity={0.3} />
     </mesh>
     
-    {/* Coordinate System Labels - own Suspense so a slow/failed font fetch
+    {/* Labels face -Z so they read correctly from the cameras behind the drone.
+        Coordinate System Labels - own Suspense so a slow/failed font fetch
         never blanks the whole Canvas */}
     <Suspense fallback={null}>
     <Text
       position={[16, 1, 0]}
-      rotation={[0, 0, 0]}
+      rotation={[0, Math.PI, 0]}
       fontSize={1.5}
       color="#ef4444"
       anchorX="center"
@@ -56,11 +57,11 @@ const DebugAxes = () => (
       outlineWidth={0.1}
       outlineColor="#000000"
     >
-      RIGHT (+X)
+      LEFT (+X)
     </Text>
     <Text
       position={[-16, 1, 0]}
-      rotation={[0, 0, 0]}
+      rotation={[0, Math.PI, 0]}
       fontSize={1.5}
       color="#ef4444"
       anchorX="center"
@@ -68,11 +69,11 @@ const DebugAxes = () => (
       outlineWidth={0.1}
       outlineColor="#000000"
     >
-      LEFT (-X)
+      RIGHT (-X)
     </Text>
     <Text
       position={[0, 1, 16]}
-      rotation={[0, 0, 0]}
+      rotation={[0, Math.PI, 0]}
       fontSize={1.5}
       color="#3b82f6"
       anchorX="center"
@@ -84,7 +85,7 @@ const DebugAxes = () => (
     </Text>
     <Text
       position={[0, 1, -16]}
-      rotation={[0, 0, 0]}
+      rotation={[0, Math.PI, 0]}
       fontSize={1.5}
       color="#3b82f6"
       anchorX="center"
@@ -96,7 +97,7 @@ const DebugAxes = () => (
     </Text>
     <Text
       position={[0, 16, 0]}
-      rotation={[0, 0, 0]}
+      rotation={[0, Math.PI, 0]}
       fontSize={1.5}
       color="#10b981"
       anchorX="center"

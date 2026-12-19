@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Canvas, useThree, useFrame } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera, Grid, Line, Environment } from '@react-three/drei';
-import { motion, AnimatePresence, useDragControls } from 'framer-motion';
+import { motion, useDragControls } from 'framer-motion';
 import * as THREE from 'three';
 import { EffectComposer, Bloom, Vignette, SMAA } from '@react-three/postprocessing';
 import DroneModel from './components/DroneModel';
@@ -13,19 +13,26 @@ import WebcamFeed from './components/WebcamFeed';
 import TelemetryPanel from './components/TelemetryPanel';
 import GestureGuide from './components/GestureGuide';
 import FlightControls from './components/FlightControls';
-import { 
-  Wifi, 
-  WifiOff, 
-  Video, 
-  VideoOff, 
-  Settings,
+import GameWorld from './components/game/GameWorld';
+import GameHUD from './components/game/GameHUD';
+import useGame from './components/game/useGame';
+import { sound } from './audio/sound';
+import {
+  Volume2,
+  VolumeX,
+  Video,
+  VideoOff,
   Activity,
   Gamepad2,
-  Maximize2,
+  Keyboard,
+  Hand,
   Minimize2,
   Move,
-  Gauge,
-  Axis3d
+  Axis3d,
+  RotateCcw,
+  X,
+  Laptop,
+  Smartphone,
 } from 'lucide-react';
 
 // Drone speed presets exposed in the UI
@@ -36,10 +43,90 @@ const SPEED_LEVELS = [
   { label: 'Turbo', value: 2.5 },
 ];
 
+const VIEW_OPTIONS = [
+  { value: 'default', label: 'Follow', title: 'Camera follows the drone from above and behind' },
+  { value: 'chase', label: 'Chase', title: 'Camera sits right behind the drone' },
+  { value: 'first-person', label: 'FPV', title: "Pilot's view from the drone's camera" },
+  { value: 'top-down', label: 'Top', title: 'Look straight down on the drone' },
+  { value: 'cinematic', label: 'Orbit', title: 'Slow cinematic orbit around the drone' },
+  { value: 'free', label: 'Free', title: 'Move the camera yourself with the mouse' },
+];
+
+/**
+ * Main sun light. Follows the drone so its shadow (and nearby obstacles'
+ * shadows) stay sharp wherever it flies, not just around the home pad.
+ */
+function SunLight({ target, ...props }) {
+  const light = useRef();
+  useFrame(() => {
+    if (!light.current) return;
+    const [x, y, z] = target;
+    light.current.position.set(x + 20, y + 25, z + 15);
+    light.current.target.position.set(x, y, z);
+    light.current.target.updateMatrixWorld();
+  });
+  return <directionalLight ref={light} castShadow {...props} />;
+}
+
+const SCENE_OPTIONS = [
+  { value: 'grid', label: 'Grid', title: 'Simple grid floor' },
+  { value: 'game', label: 'Game', title: 'Game mode: realistic outdoor world with a ring course and obstacles' },
+];
+
+const SIDEBAR_TABS = [
+  { id: 'telemetry', label: 'Flight', icon: Activity },
+  { id: 'gestures', label: 'Gestures', icon: Hand },
+  { id: 'keys', label: 'Keyboard', icon: Keyboard },
+];
+
+/** Labelled pill group: one option is always selected. */
+function Segmented({ label, value, onChange, options }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">{label}</span>
+      <div className="flex rounded-lg bg-slate-900/80 p-0.5 ring-1 ring-white/5">
+        {options.map((o) => {
+          const active = o.value === value;
+          return (
+            <button
+              key={o.value}
+              onClick={() => onChange(o.value)}
+              title={o.title}
+              aria-pressed={active}
+              className={`h-7 rounded-md px-2.5 text-xs font-medium ${
+                active ? 'bg-slate-700 text-white shadow-sm ring-1 ring-white/10' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {o.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Square icon button that shows whether its feature is on. */
+function IconToggle({ active, onClick, title, children }) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      aria-label={title}
+      aria-pressed={active}
+      className={`grid h-8 w-8 place-items-center rounded-lg border ${
+        active ? 'border-cyan-400/30 bg-cyan-400/10 text-cyan-300' : 'border-white/10 bg-white/5 text-slate-400 hover:text-slate-200'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
 // Camera Follow Component - Enhanced with multiple camera modes
 function CameraRig({ dronePosition, follow, cameraMode, droneRotation }) {
   const { camera } = useThree();
-  const targetPosition = useRef(new THREE.Vector3(10, 12, 10));
+  const targetPosition = useRef(new THREE.Vector3(0, 6.5, -13));
   const targetLookAt = useRef(new THREE.Vector3(0, 0, 0));
   const smoothedLookAt = useRef(new THREE.Vector3(0, 0, 0));
   const prevCameraMode = useRef(cameraMode);
@@ -131,24 +218,22 @@ function CameraRig({ dronePosition, follow, cameraMode, droneRotation }) {
           
         case 'default':
         default:
-          // Default: Dynamic diagonal view that follows drone movement
-          // Offset adjusts based on drone's horizontal distance from origin
-          const droneDistFromOrigin = Math.sqrt(
-            dronePosition[0] * dronePosition[0] + 
-            dronePosition[2] * dronePosition[2]
-          );
-          
-          // Scale offset based on distance for better framing
-          const scaleFactor = Math.max(1, 1 + droneDistFromOrigin * 0.02);
-          const baseOffsetDist = 12 * scaleFactor;
-          const baseOffsetHeight = 10 * scaleFactor;
-          
+          // Follow: straight behind the drone and a little higher than Chase,
+          // looking ahead past it so you can see what's in front. Forward flies
+          // away from you and left/right match the screen.
+          const followDistance = 13;
+          const followHeight = 6.5;
+          const followLookAhead = 8;
           baseOffset = new THREE.Vector3(
-            baseOffsetDist * 0.7, // Slight angle
-            baseOffsetHeight,
-            baseOffsetDist * 0.7
+            -Math.sin(yawRad) * followDistance,
+            followHeight,
+            -Math.cos(yawRad) * followDistance
           );
-          lookAtOffset = new THREE.Vector3(0, 0.5, 0);
+          lookAtOffset = new THREE.Vector3(
+            Math.sin(yawRad) * followLookAhead,
+            0.5,
+            Math.cos(yawRad) * followLookAhead
+          );
           lerpSpeed = 0.06;
           break;
       }
@@ -222,6 +307,7 @@ function App() {
   const [cameraSource, setCameraSource] = useState('laptop');
   const [phoneIpAddress, setPhoneIpAddress] = useState('');
   const [showCameraModal, setShowCameraModal] = useState(false);
+  const [cameraError, setCameraError] = useState('');
   const [realisticBackground, setRealisticBackground] = useState(false);
   const [isCameraDetached, setIsCameraDetached] = useState(false);
   const [speedMultiplier, setSpeedMultiplier] = useState(1.0);
@@ -371,6 +457,10 @@ function App() {
       'd': 'right',
       'D': 'right',
       'ArrowRight': 'right',
+      'q': 'turn_left',
+      'Q': 'turn_left',
+      'e': 'turn_right',
+      'E': 'turn_right',
       ' ': 'stop', // Space key
       'Space': 'stop', // Space code
       'z': 'up',
@@ -424,7 +514,7 @@ function App() {
       }
 
       // Stop movement for movement commands (not for stop/land)
-      if (command && ['go_forward', 'back', 'left', 'right', 'up', 'down'].includes(command)) {
+      if (command && ['go_forward', 'back', 'left', 'right', 'up', 'down', 'turn_left', 'turn_right'].includes(command)) {
         stopMovement(command);
       }
       
@@ -451,6 +541,7 @@ function App() {
       });
       const data = await response.json();
       setSpeedMultiplier(1.0); // reset re-initialises the drone at 1x speed
+      restartGame(); // back on the pad: the next take-off starts a fresh run
       console.log('Drone reset:', data);
     } catch (error) {
       console.error('Error resetting drone:', error);
@@ -469,191 +560,161 @@ function App() {
   };
 
   const switchCamera = async (source, ipAddress = null) => {
+    setCameraError('');
     try {
       const url = new URL('http://127.0.0.1:8001/camera/switch');
       url.searchParams.append('source', source);
       if (source === 'phone' && ipAddress) {
         url.searchParams.append('ip_address', ipAddress);
       }
-      
-      const response = await fetch(url, {
-        method: 'POST',
-      });
+
+      const response = await fetch(url, { method: 'POST' });
       const data = await response.json();
-      
+
       if (response.ok) {
         setCameraSource(source);
-        console.log('Camera switched:', data);
         setShowCameraModal(false);
       } else {
-        console.error('Failed to switch camera:', data);
-        alert(data.detail || 'Failed to switch camera');
+        setCameraError(data.detail || 'Could not switch camera.');
       }
     } catch (error) {
       console.error('Error switching camera:', error);
-      alert('Error switching camera. Make sure the backend is running.');
+      setCameraError('Could not reach the backend. Is it running on port 8001?');
     }
   };
 
   const handlePhoneCameraSubmit = () => {
-    if (!phoneIpAddress) {
-      alert('Please enter phone IP address');
+    if (!phoneIpAddress.trim()) {
+      setCameraError('Enter the address shown in the IP Webcam app first.');
       return;
     }
-    switchCamera('phone', phoneIpAddress);
+    switchCamera('phone', phoneIpAddress.trim());
+  };
+
+  // Game mode: rings, obstacles, score and lives
+  const postDrone = (path, body) =>
+    fetch(`http://127.0.0.1:8001${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch((error) => console.error(`Error calling ${path}:`, error));
+
+  const { game, leaderboard, ghost, restart: restartGame, setDifficulty } = useGame({
+    active: realisticBackground,
+    droneData,
+    onCrash: (hit) => postDrone('/drone/knockback', { x: hit.x, y: hit.y, z: hit.z }),
+    onGameOver: () => postDrone('/drone/command', { command: 'land' }),
+  });
+
+  // ---- Sound: motor hum follows the flight, one-shots for events ----
+  const [muted, setMuted] = useState(sound.muted);
+  useEffect(() => sound.onMuteChange(setMuted), []);
+  const prevFlyingRef = useRef(false);
+  useEffect(() => {
+    const flying = !!droneData.is_flying;
+    sound.setFlight(flying, droneData.speed || 0, 0);
+    if (flying !== prevFlyingRef.current) sound.play(flying ? 'takeoff' : 'land');
+    prevFlyingRef.current = flying;
+  }, [droneData]);
+  const gameEventAt = realisticBackground ? game.event?.at : undefined;
+  useEffect(() => {
+    if (!gameEventAt) return;
+    const kind = game.event?.kind;
+    if (['ring', 'crash', 'win', 'over', 'go'].includes(kind)) sound.play(kind);
+    else if (kind === 'count') sound.play('countdown');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameEventAt]);
+
+  const viewValue = cameraFollow ? cameraMode : 'free';
+  const setView = (id) => {
+    if (id === 'free') {
+      setCameraFollow(false);
+    } else {
+      setCameraFollow(true);
+      setCameraMode(id);
+    }
   };
 
   return (
-    <div className="h-screen flex flex-col bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white overflow-hidden">
-      {/* Header */}
-      <header className="flex-none flex flex-wrap gap-x-4 gap-y-2 items-center justify-between p-4 bg-slate-800/50 backdrop-blur-md border-b border-slate-700/50">
-        <div className="flex items-center space-x-4">
-          <div className="flex items-center space-x-2">
-            <Gamepad2 className="h-8 w-8 text-cyan-400" />
-            <h1 className="text-xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">
-              NeoPilot
-            </h1>
+    <div className="h-screen flex flex-col bg-[#070b14] text-white overflow-hidden">
+      {/* Top bar */}
+      <header className="flex-none flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 bg-slate-950/80 backdrop-blur-md border-b border-white/5">
+        <div className="flex items-center gap-3 mr-auto">
+          <div className="flex items-center gap-2">
+            <div className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-cyan-400 to-blue-600 shadow-[0_0_16px_rgba(34,211,238,0.35)]">
+              <Gamepad2 className="h-4.5 w-4.5 text-slate-950" style={{ width: 18, height: 18 }} />
+            </div>
+            <span className="text-base font-semibold tracking-tight">NeoPilot</span>
           </div>
-          
-          <div className={`flex items-center space-x-2 px-3 py-1 rounded-full text-sm ${
-            isConnected 
-              ? 'bg-green-500/20 text-green-400 border border-green-500/30' 
-              : 'bg-red-500/20 text-red-400 border border-red-500/30'
-          }`}>
-            {isConnected ? <Wifi className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
-            <span>{isConnected ? 'Connected' : 'Disconnected'}</span>
-          </div>
+          <span
+            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+              isConnected ? 'bg-emerald-400/10 text-emerald-300' : 'bg-rose-500/10 text-rose-300'
+            }`}
+            title={isConnected ? 'Connected to the flight backend' : 'Trying to reach the backend on port 8001'}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-rose-400 animate-pulse'}`} />
+            {isConnected ? 'Connected' : 'Connecting…'}
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <button
-            onClick={() => setShowCameraModal(true)}
-            className={`flex items-center space-x-2 px-3 py-2 rounded-lg transition-colors text-sm whitespace-nowrap ${
-              cameraSource === 'phone'
-                ? 'bg-orange-500/20 text-orange-400 border border-orange-500/30'
-                : 'bg-slate-700 text-slate-400 border border-slate-600 hover:bg-slate-600'
-            }`}
-            title="Switch Camera Source"
-          >
-            <Video className="h-4 w-4" />
-            <span>{cameraSource === 'laptop' ? 'Laptop' : 'Phone'} Camera</span>
-          </button>
-          
-          {/* Camera Control Section */}
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => setCameraFollow(!cameraFollow)}
-              className={`p-2 rounded-lg transition-colors ${
-                cameraFollow 
-                  ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30' 
-                  : 'bg-slate-700 text-slate-400 border border-slate-600'
-              }`}
-              title={cameraFollow ? 'Camera Following Drone' : 'Free Camera'}
-            >
-              <Maximize2 className="h-5 w-5" />
-            </button>
-            
-            {/* Camera Mode Selector - Only show when following */}
-            {cameraFollow && (
-              <div className="flex items-center space-x-1 bg-slate-800/50 rounded-lg p-1 border border-slate-700">
-                <span className="text-xs text-slate-400 px-2">View:</span>
-                {[
-                  { id: 'default', label: 'Default', title: 'Default Diagonal View' },
-                  { id: 'first-person', label: 'FPV', title: 'First-Person View' },
-                  { id: 'chase', label: 'Chase', title: 'Chase Camera' },
-                  { id: 'cinematic', label: 'Cinema', title: 'Cinematic Orbit' },
-                  { id: 'top-down', label: 'Top', title: 'Top-Down View' }
-                ].map(mode => (
-                  <button
-                    key={mode.id}
-                    onClick={() => setCameraMode(mode.id)}
-                    className={`px-2 py-1 text-xs rounded transition ${
-                      cameraMode === mode.id
-                        ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
-                        : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
-                    }`}
-                    title={mode.title}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          
-          <button
+        <Segmented label="View" value={viewValue} onChange={setView} options={VIEW_OPTIONS} />
+        <Segmented label="Speed" value={speedMultiplier} onChange={setDroneSpeed} options={SPEED_LEVELS} />
+        <Segmented
+          label="Scene"
+          value={realisticBackground ? 'game' : 'grid'}
+          onChange={(v) => {
+            setRealisticBackground(v === 'game');
+            // Racing reads best from behind the drone, looking down the course
+            if (v === 'game') {
+              setCameraFollow(true);
+              setCameraMode('chase');
+            }
+          }}
+          options={SCENE_OPTIONS}
+        />
+
+        <div className="flex items-center gap-1.5">
+          <IconToggle
+            active={showWebcam}
             onClick={() => setShowWebcam(!showWebcam)}
-            className={`p-2 rounded-lg transition-colors ${
-              showWebcam 
-                ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30' 
-                : 'bg-slate-700 text-slate-400 border border-slate-600'
-            }`}
+            title={showWebcam ? 'Hide camera feed' : 'Show camera feed'}
           >
-            {showWebcam ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
-          </button>
-          
-          <button
-            onClick={() => setRealisticBackground(!realisticBackground)}
-            className={`px-4 py-2 rounded-lg transition-colors whitespace-nowrap ${
-              realisticBackground 
-                ? 'bg-green-500/20 text-green-400 border border-green-500/30' 
-                : 'bg-slate-700 text-slate-400 border border-slate-600'
-            }`}
-            title={realisticBackground ? 'Realistic Environment' : 'Grid Environment'}
+            {showWebcam ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+          </IconToggle>
+          <IconToggle
+            active={!muted}
+            onClick={() => { sound.start(); sound.setMuted(!muted); }}
+            title={muted ? 'Turn sound on' : 'Mute sound'}
           >
-            {realisticBackground ? '🌍 Realistic' : '📐 Grid'}
-          </button>
-
-          <button
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </IconToggle>
+          <IconToggle
+            active={showAxes}
             onClick={() => setShowAxes((v) => !v)}
-            className={`p-2 rounded-lg transition-colors ${
-              showAxes
-                ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                : 'bg-slate-700 text-slate-400 border border-slate-600 hover:bg-slate-600'
-            }`}
             title={showAxes ? 'Hide axis guides (G)' : 'Show axis guides (G)'}
-            aria-pressed={showAxes}
           >
-            <Axis3d className="h-5 w-5" />
-          </button>
-          
-          {/* Drone Speed Selector */}
-          <div className="flex items-center space-x-1 bg-slate-800/50 rounded-lg p-1 border border-slate-700">
-            <Gauge className="h-4 w-4 text-cyan-400 mx-1" />
-            {SPEED_LEVELS.map(s => (
-              <button
-                key={s.value}
-                onClick={() => setDroneSpeed(s.value)}
-                className={`px-2 py-1 text-xs rounded transition ${
-                  speedMultiplier === s.value
-                    ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
-                    : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
-                }`}
-                title={`${s.value}x speed`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-
+            <Axis3d className="h-4 w-4" />
+          </IconToggle>
           <button
             onClick={resetDrone}
-            className="px-4 py-2 bg-red-500/20 text-red-400 border border-red-500/30 rounded-lg hover:bg-red-500/30 transition-colors whitespace-nowrap"
+            className="ml-1 flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 hover:border-rose-400/40 hover:bg-rose-500/10 hover:text-rose-200"
+            title="Put the drone back on the home pad"
           >
-            Reset Drone
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset
           </button>
         </div>
       </header>
 
       <div className="flex flex-1 min-h-0">
-        {/* Left Panel - 3D Simulation */}
+        {/* 3D view */}
         <div className="flex-1 relative bg-gradient-to-br from-slate-950 to-slate-900">
           <Canvas
             shadows
             gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
             className="bg-transparent"
           >
-            <PerspectiveCamera makeDefault position={[10, 12, 10]} fov={60} far={20000} />
+            <PerspectiveCamera makeDefault position={[0, 6.5, -13]} fov={60} far={20000} />
 
             {/* Atmospheric depth haze (realistic mode only) */}
             {realisticBackground && <fog attach="fog" args={['#c4d0d8', 140, 820]} />}
@@ -681,10 +742,13 @@ function App() {
             
             {/* Enhanced Lighting - Better atmosphere */}
             <ambientLight intensity={realisticBackground ? 0.8 : 0.6} />
-            <directionalLight 
-              position={[20, 25, 15]} 
+            <SunLight
+              target={[
+                droneData.position.x || 0,
+                droneData.position.y || 0,
+                droneData.position.z || 0
+              ]}
               intensity={realisticBackground ? 2.0 : 1.5}
-              castShadow
               shadow-mapSize-width={2048}
               shadow-mapSize-height={2048}
               shadow-camera-far={60}
@@ -713,7 +777,20 @@ function App() {
             {!realisticBackground && <StudioEnvironment />}
 
             {/* Full realistic outdoor environment (ground, mountains, trees, clouds) */}
-            {realisticBackground && <Scenery />}
+            {realisticBackground && <Scenery clearCourse />}
+
+            {/* Game mode course: rings, towers, mines */}
+            {realisticBackground && (
+              <GameWorld
+                game={game}
+                ghost={ghost}
+                dronePosition={[
+                  droneData.position.x || 0,
+                  droneData.position.y || 0,
+                  droneData.position.z || 0
+                ]}
+              />
+            )}
             
             {/* Ground Plane - Only for grid mode */}
             {!realisticBackground && (
@@ -796,7 +873,7 @@ function App() {
             )}
           </Canvas>
 
-          {/* Game-style flight HUD (instruments, radar, gesture input, alerts) */}
+          {/* Flight HUD (instruments, radar, gesture input, alerts) */}
           <FlightHUD
             droneData={droneData}
             gesture={currentGesture}
@@ -805,7 +882,9 @@ function App() {
             cameraFollow={cameraFollow}
           />
 
-          {/* Detached / floating camera - draggable by its title bar, resizable from the corner */}
+          {realisticBackground && <GameHUD game={game} drone={droneData} ghost={ghost} leaderboard={leaderboard} onPlayAgain={resetDrone} onDifficulty={setDifficulty} />}
+
+          {/* Floating camera: drag by its title bar, resize from the corner */}
           {showWebcam && isCameraDetached && (
             <motion.div
               drag
@@ -813,199 +892,159 @@ function App() {
               dragListener={false}
               dragMomentum={false}
               initial={{ x: 24, y: 24 }}
-              className="absolute top-0 left-0 z-30 rounded-xl overflow-hidden border border-cyan-500/30 shadow-2xl bg-slate-900/90 backdrop-blur-md flex flex-col"
-              style={{ width: 400, height: 340, resize: 'both', minWidth: 260, minHeight: 220 }}
+              className="absolute top-0 left-0 z-30 rounded-xl overflow-hidden border border-white/10 shadow-2xl bg-slate-950/90 backdrop-blur-md flex flex-col"
+              style={{ width: 380, height: 300, resize: 'both', minWidth: 240, minHeight: 200 }}
             >
-              {/* Title bar = drag handle */}
               <div
                 onPointerDown={(e) => cameraDragControls.start(e)}
-                className="cursor-move flex items-center justify-between px-3 py-1.5 bg-slate-800/90 border-b border-slate-700 select-none flex-shrink-0"
+                className="cursor-move flex items-center justify-between px-3 py-1.5 border-b border-white/5 select-none flex-shrink-0"
               >
-                <span className="text-xs text-cyan-300 font-semibold flex items-center gap-1.5">
-                  <Move className="h-3.5 w-3.5" /> Camera — drag to move
+                <span className="text-xs text-slate-300 font-medium flex items-center gap-1.5">
+                  <Move className="h-3.5 w-3.5" /> Hand camera
                 </span>
                 <button
                   onClick={() => setIsCameraDetached(false)}
-                  className="p-1 rounded text-slate-400 hover:text-cyan-400 hover:bg-slate-700/50 transition-colors"
-                  title="Dock camera back to panel"
+                  className="p-1 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/5"
+                  title="Dock camera in the sidebar"
                 >
                   <Minimize2 className="h-4 w-4" />
                 </button>
               </div>
               <div className="flex-1 min-h-0">
-                <WebcamFeed frame={webcamFrame} gesture={currentGesture} compact />
+                <WebcamFeed frame={webcamFrame} gesture={currentGesture} isFlying={!!droneData.is_flying} compact />
               </div>
             </motion.div>
           )}
-
         </div>
 
-        {/* Right Panel - Controls and Info */}
-        <div className="w-[420px] bg-slate-800/50 backdrop-blur-md border-l border-slate-700/50 flex flex-col">
-          {/* Webcam Feed - docked at top (hidden while detached/floating) */}
+        {/* Sidebar */}
+        <aside className="w-[400px] flex-shrink-0 bg-slate-950/60 backdrop-blur-md border-l border-white/5 flex flex-col">
           {showWebcam && !isCameraDetached && (
-            <div className="border-b border-slate-700/50 h-[340px] flex-shrink-0">
+            <div className="h-[300px] flex-shrink-0">
               <WebcamFeed
                 frame={webcamFrame}
                 gesture={currentGesture}
+                isFlying={!!droneData.is_flying}
                 onDetach={() => setIsCameraDetached(true)}
-                isDetached={false}
+                onSettings={() => { setCameraError(''); setShowCameraModal(true); }}
               />
             </div>
           )}
-          
-          {/* Tab Navigation */}
-          <div className="flex border-b border-slate-700/50">
-            {[
-              { id: 'telemetry', label: 'Telemetry', icon: Activity },
-              { id: 'controls', label: 'Controls', icon: Settings },
-              { id: 'gestures', label: 'Gestures', icon: Gamepad2 }
-            ].map(tab => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex-1 flex items-center justify-center space-x-2 py-3 transition-colors relative ${
-                    activeTab === tab.id
-                      ? 'text-blue-400'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-                  }`}
-                >
-                  {activeTab === tab.id && (
-                    <motion.div
-                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-500"
-                      layoutId="activeTab"
-                      transition={{ type: "spring", stiffness: 500, damping: 30 }}
-                    />
-                  )}
-                  <Icon className="h-4 w-4" />
-                  <span className="text-sm">{tab.label}</span>
-                </button>
-              );
-            })}
+
+          {/* Tabs */}
+          <div className="px-4 pt-1">
+            <div className="flex rounded-lg bg-slate-900/70 p-1 ring-1 ring-white/5" role="tablist">
+              {SIDEBAR_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`relative flex-1 flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium ${
+                      active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="sidebarTab"
+                        className="absolute inset-0 rounded-md bg-slate-700/70 ring-1 ring-white/10"
+                        transition={{ type: 'spring', stiffness: 500, damping: 38 }}
+                      />
+                    )}
+                    <Icon className="relative h-3.5 w-3.5" />
+                    <span className="relative">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Tab Content */}
-          <div className="flex-1 overflow-y-auto relative">
-            <AnimatePresence mode="wait">
-              {activeTab === 'telemetry' && (
-                <motion.div
-                  key="telemetry"
-                  initial={{ opacity: 0, x: 20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -20 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <TelemetryPanel droneData={droneData} />
-                </motion.div>
-              )}
-              {activeTab === 'controls' && (
-                <motion.div
-                  key="controls"
-                  initial={{ opacity: 0, x: 20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -20 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <FlightControls droneData={droneData} />
-                </motion.div>
-              )}
-              {activeTab === 'gestures' && (
-                <motion.div
-                  key="gestures"
-                  initial={{ opacity: 0, x: 20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -20 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <GestureGuide />
-                </motion.div>
-              )}
-            </AnimatePresence>
+          <div className="flex-1 overflow-y-auto">
+            {activeTab === 'telemetry' && <TelemetryPanel droneData={droneData} />}
+            {activeTab === 'gestures' && (
+              <GestureGuide activeGesture={currentGesture?.name} isFlying={!!droneData.is_flying} />
+            )}
+            {activeTab === 'keys' && <FlightControls />}
           </div>
-        </div>
+        </aside>
       </div>
 
-      {/* Camera Source Modal */}
+      {/* Camera source dialog */}
       {showCameraModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-          <div className="bg-slate-800 rounded-xl p-6 w-96 border border-slate-700 shadow-2xl">
-            <h2 className="text-xl font-bold mb-4 bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">
-              Camera Source
-            </h2>
-            
-            <div className="space-y-4">
-              {/* Laptop Camera Option */}
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          onClick={() => setShowCameraModal(false)}
+        >
+          <div
+            className="w-[400px] rounded-2xl border border-white/10 bg-slate-900 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold">Camera source</h2>
+              <button
+                onClick={() => setShowCameraModal(false)}
+                className="rounded-md p-1 text-slate-400 hover:bg-white/5 hover:text-white"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
               <button
                 onClick={() => switchCamera('laptop')}
-                className={`w-full p-4 rounded-lg border-2 transition-all ${
-                  cameraSource === 'laptop'
-                    ? 'border-blue-500 bg-blue-500/10'
-                    : 'border-slate-600 hover:border-slate-500 bg-slate-700/50'
+                className={`w-full rounded-xl border p-3.5 text-left ${
+                  cameraSource === 'laptop' ? 'border-cyan-400/50 bg-cyan-400/10' : 'border-white/10 hover:border-white/20 bg-white/[0.02]'
                 }`}
               >
-                <div className="flex items-center space-x-3">
-                  <Video className="h-6 w-6 text-blue-400" />
-                  <div className="text-left">
-                    <div className="font-semibold">Laptop Camera</div>
-                    <div className="text-sm text-slate-400">Built-in webcam</div>
+                <div className="flex items-center gap-3">
+                  <Laptop className="h-5 w-5 text-cyan-300" />
+                  <div>
+                    <div className="text-sm font-medium">Computer webcam</div>
+                    <div className="text-xs text-slate-400">The camera built into or plugged into this computer</div>
                   </div>
                 </div>
               </button>
 
-              {/* Phone Camera Option */}
-              <div className={`p-4 rounded-lg border-2 transition-all ${
-                cameraSource === 'phone'
-                  ? 'border-orange-500 bg-orange-500/10'
-                  : 'border-slate-600 bg-slate-700/50'
+              <div className={`rounded-xl border p-3.5 ${
+                cameraSource === 'phone' ? 'border-cyan-400/50 bg-cyan-400/10' : 'border-white/10 bg-white/[0.02]'
               }`}>
-                <div className="flex items-center space-x-3 mb-3">
-                  <Video className="h-6 w-6 text-orange-400" />
-                  <div className="text-left flex-1">
-                    <div className="font-semibold">Phone Camera</div>
-                    <div className="text-sm text-slate-400">Via IP Webcam app</div>
+                <div className="mb-3 flex items-center gap-3">
+                  <Smartphone className="h-5 w-5 text-cyan-300" />
+                  <div>
+                    <div className="text-sm font-medium">Phone camera</div>
+                    <div className="text-xs text-slate-400">Through the free IP Webcam app on the same Wi-Fi</div>
                   </div>
                 </div>
-                
-                <div className="space-y-2">
+                <div className="flex gap-2">
                   <input
                     type="text"
                     value={phoneIpAddress}
                     onChange={(e) => setPhoneIpAddress(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') handlePhoneCameraSubmit(); }}
                     placeholder="192.168.1.100:8080"
-                    className="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-orange-500"
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-cyan-400/60 focus:outline-none"
                   />
                   <button
                     onClick={handlePhoneCameraSubmit}
-                    className="w-full px-4 py-2 bg-orange-500 hover:bg-orange-600 rounded-lg font-medium transition-colors"
+                    className="rounded-lg bg-cyan-500 px-3.5 py-2 text-sm font-medium text-slate-950 hover:bg-cyan-400"
                   >
-                    Connect Phone Camera
+                    Connect
                   </button>
                 </div>
+                <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                  In the app tap <span className="text-slate-300">Start server</span>, then type the address it shows.
+                </p>
               </div>
 
-              {/* Instructions */}
-              <div className="p-3 bg-blue-500/10 border border-blue-500/30 rounded-lg">
-                <div className="text-sm text-blue-300">
-                  <strong>Setup Instructions:</strong>
-                  <ol className="list-decimal list-inside mt-2 space-y-1 text-xs">
-                    <li>Install "IP Webcam" app on phone</li>
-                    <li>Connect phone to same WiFi as laptop</li>
-                    <li>Open app and tap "Start Server"</li>
-                    <li>Note the IP address shown (e.g., 192.168.1.100:8080)</li>
-                    <li>Enter the IP address above</li>
-                  </ol>
+              {cameraError && (
+                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                  {cameraError}
                 </div>
-              </div>
-
-              {/* Close Button */}
-              <button
-                onClick={() => setShowCameraModal(false)}
-                className="w-full px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors"
-              >
-                Close
-              </button>
+              )}
             </div>
           </div>
         </div>

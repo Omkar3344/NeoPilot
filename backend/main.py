@@ -6,11 +6,14 @@ import cv2
 import asyncio
 import logging
 import base64
+import copy
+import threading
 import time
 from typing import List
 import yaml
 
 from gesture_system.gesture_pipeline import GesturePipeline
+from gesture_system.image_enhance import LowLightEnhancer
 from drone_simulator import DroneSimulator
 
 # Configure logging
@@ -25,6 +28,35 @@ connected_clients: List[WebSocket] = []
 config = None
 camera_source = "laptop"  # "laptop" or "phone"
 phone_camera_url = None
+
+# Update rates. The drone's physics and the status stream run on their own
+# clocks so the 3D drone moves smoothly even when the camera and hand
+# tracking are slow (a dim room can drop a webcam to a few frames a second).
+PHYSICS_HZ = 60
+STATUS_HZ = 30
+
+# The simulator is touched by the physics task, the capture thread (gesture
+# commands) and the REST endpoints (keyboard), so every access takes this lock.
+sim_lock = threading.Lock()
+# Guards swapping the camera object against the capture thread reading it.
+camera_lock = threading.Lock()
+
+# Latest result from the capture thread, shared by every connected client.
+latest_lock = threading.Lock()
+latest = {
+    "frame": None,
+    "frame_id": 0,
+    "gesture": {"name": None, "confidence": 0.0},
+    "error": None,
+}
+capture_stop = threading.Event()
+capture_thread = None
+
+
+def drone_status_snapshot():
+    """A deep copy of the drone status, safe to serialize outside the lock."""
+    with sim_lock:
+        return copy.deepcopy(drone_simulator.get_status())
 
 # Load configuration
 def load_config():
@@ -55,8 +87,13 @@ def load_config():
 
 # Initialize camera based on source
 def initialize_camera(source="laptop", ip_address=None):
+    with camera_lock:
+        return _initialize_camera_locked(source, ip_address)
+
+
+def _initialize_camera_locked(source="laptop", ip_address=None):
     global camera, camera_source, phone_camera_url
-    
+
     # Release existing camera if any
     if camera is not None:
         camera.release()
@@ -141,9 +178,96 @@ def initialize_systems():
         logger.error(f"Error initializing systems: {e}")
         raise e
 
+def capture_loop():
+    """
+    Background thread: read the camera, run hand tracking, act on new
+    gestures and publish the latest annotated frame. One thread serves every
+    client, so opening a second browser tab no longer halves the frame rate,
+    and the slow work stays off the event loop.
+    """
+    frame_id = 0
+    fps_frames = 0
+    fps_start = time.time()
+    encode_params = [cv2.IMWRITE_JPEG_QUALITY, 80]
+    boost = (config or {}).get('camera', {}).get('low_light_boost', True)
+    enhancer = LowLightEnhancer() if boost else None
+
+    while not capture_stop.is_set():
+        with camera_lock:
+            cam = camera
+            if cam is None or not cam.isOpened():
+                ok, frame, error = False, None, "Camera not available"
+            else:
+                ok, frame = cam.read()
+                error = None if ok else "Failed to capture frame"
+
+        if not ok:
+            with latest_lock:
+                latest["error"] = error
+                latest["gesture"] = {"name": None, "confidence": 0.0}
+            time.sleep(0.05)
+            continue
+
+        frame = cv2.flip(frame, 1)
+
+        # Lift dark frames so hand tracking sees the fingers in a dim room
+        if enhancer is not None:
+            try:
+                frame = enhancer.enhance(frame)
+            except Exception as e:
+                logger.error(f"Low-light enhancement failed: {e}")
+
+        gesture_name, confidence, is_new_gesture = None, 0.0, False
+        if gesture_pipeline is not None:
+            try:
+                gesture_name, confidence, is_new_gesture, frame = gesture_pipeline.process_frame(frame)
+            except Exception as e:
+                logger.error(f"Error in gesture detection: {e}")
+
+        if gesture_name and is_new_gesture:
+            logger.info(f"Executing command for new gesture: {gesture_name} (confidence: {confidence:.2f})")
+            with sim_lock:
+                drone_simulator.execute_gesture_command(gesture_name, confidence, exclusive=True)
+
+        height, width = frame.shape[:2]
+        if width > 640:
+            scale = 640 / width
+            frame = cv2.resize(frame, (640, int(height * scale)), interpolation=cv2.INTER_LINEAR)
+        _, buffer = cv2.imencode('.jpg', frame, encode_params)
+        frame_base64 = base64.b64encode(buffer.tobytes()).decode('utf-8')
+
+        frame_id += 1
+        with latest_lock:
+            latest["frame"] = frame_base64
+            latest["frame_id"] = frame_id
+            latest["gesture"] = {"name": gesture_name, "confidence": confidence}
+            latest["error"] = None
+
+        fps_frames += 1
+        if fps_frames >= 100:
+            now = time.time()
+            light = ""
+            if enhancer is not None and enhancer.last_brightness is not None:
+                light = f", brightness {enhancer.last_brightness:.0f}/255, gamma {enhancer.last_gamma:.2f}"
+            logger.info(f"Camera / hand tracking FPS: {fps_frames / (now - fps_start):.1f}{light}")
+            fps_frames, fps_start = 0, now
+
+
+async def physics_loop():
+    """Advance the drone simulation at a steady rate, independent of the camera."""
+    interval = 1.0 / PHYSICS_HZ
+    while True:
+        with sim_lock:
+            drone_simulator.update_physics()
+        await asyncio.sleep(interval)
+
+
 def cleanup_systems():
     """Cleanup systems on shutdown"""
     global camera, gesture_pipeline
+    capture_stop.set()
+    if capture_thread is not None:
+        capture_thread.join(timeout=2.0)
     if camera:
         camera.release()
     if gesture_pipeline:
@@ -153,10 +277,16 @@ def cleanup_systems():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global capture_thread
     # Startup
     initialize_systems()
+    capture_stop.clear()
+    capture_thread = threading.Thread(target=capture_loop, name="capture", daemon=True)
+    capture_thread.start()
+    physics_task = asyncio.create_task(physics_loop())
     yield
     # Shutdown
+    physics_task.cancel()
     cleanup_systems()
 
 # Initialize FastAPI app with lifespan
@@ -192,12 +322,13 @@ async def root():
 @app.get("/drone/status")
 async def get_drone_status():
     """Get current drone status"""
-    return drone_simulator.get_status()
+    return drone_status_snapshot()
 
 @app.post("/drone/reset")
 async def reset_drone():
     """Reset drone to initial state"""
-    return drone_simulator.reset()
+    with sim_lock:
+        return copy.deepcopy(drone_simulator.reset())
 
 @app.get("/gestures")
 async def get_available_gestures():
@@ -235,9 +366,11 @@ class DroneCommand(BaseModel):
 async def execute_drone_command(cmd: DroneCommand):
     """
     Execute a drone command via keyboard input
-    Accepts commands: "go_forward", "back", "left", "right", "up", "down", "stop", "land", "reset"
+    Accepts commands: "go_forward", "back", "left", "right", "up", "down",
+    "turn_left", "turn_right", "stop", "land", "reset"
     """
-    valid_commands = ["go_forward", "back", "left", "right", "up", "down", "stop", "land", "reset"]
+    valid_commands = ["go_forward", "back", "left", "right", "up", "down",
+                      "turn_left", "turn_right", "stop", "land", "reset"]
     command = cmd.command
     
     if command not in valid_commands:
@@ -248,15 +381,31 @@ async def execute_drone_command(cmd: DroneCommand):
     
     # Handle reset command specially
     if command == "reset":
-        result = drone_simulator.reset()
+        with sim_lock:
+            result = copy.deepcopy(drone_simulator.reset())
         logger.info(f"Drone reset via command")
         return result
     
     # Execute command with confidence 1.0 (keyboard input is reliable)
-    result = drone_simulator.execute_gesture_command(command, confidence=1.0)
+    with sim_lock:
+        result = copy.deepcopy(drone_simulator.execute_gesture_command(command, confidence=1.0))
     logger.info(f"Keyboard command executed: {command}")
     
     return result
+
+class KnockBack(BaseModel):
+    x: float
+    y: float = 0.0
+    z: float
+
+@app.post("/drone/knockback")
+async def knock_back_drone(hit: KnockBack):
+    """
+    Game mode collision: bounce the drone away from the obstacle it hit.
+    The vector points from the obstacle toward the drone.
+    """
+    with sim_lock:
+        return copy.deepcopy(drone_simulator.knock_back(hit.x, hit.y, hit.z))
 
 @app.post("/drone/stop/{direction}")
 async def stop_drone_movement(direction: str):
@@ -264,15 +413,16 @@ async def stop_drone_movement(direction: str):
     Stop movement in a specific direction
     Accepts: "go_forward", "back", "left", "right", "up", "down"
     """
-    valid_directions = ["go_forward", "back", "left", "right", "up", "down"]
+    valid_directions = ["go_forward", "back", "left", "right", "up", "down", "turn_left", "turn_right"]
     if direction not in valid_directions:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid direction. Valid directions are: {', '.join(valid_directions)}"
         )
     
-    drone_simulator.stop_movement(direction)
-    return {"message": f"Stopped movement: {direction}", **drone_simulator.get_status()}
+    with sim_lock:
+        drone_simulator.stop_movement(direction)
+    return {"message": f"Stopped movement: {direction}", **drone_status_snapshot()}
 
 @app.post("/drone/speed")
 async def set_drone_speed(multiplier: float):
@@ -280,7 +430,8 @@ async def set_drone_speed(multiplier: float):
     Set the global drone speed multiplier.
     Typical values: 0.5 (slow), 1.0 (normal), 1.75 (fast), 2.5 (turbo).
     """
-    result = drone_simulator.set_speed_multiplier(multiplier)
+    with sim_lock:
+        result = copy.deepcopy(drone_simulator.set_speed_multiplier(multiplier))
     logger.info(f"Speed multiplier set to {multiplier}x")
     return {"message": f"Speed set to {result['speed_multiplier']}x", **result}
 
@@ -323,122 +474,43 @@ async def switch_camera(source: str, ip_address: str = None):
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     """
-    WebSocket endpoint for real-time gesture detection and drone control
+    WebSocket stream for the UI. Drone status goes out at a steady STATUS_HZ
+    so the 3D drone moves smoothly; a camera frame is attached only when the
+    capture thread has produced a new one.
     """
     await websocket.accept()
     connected_clients.append(websocket)
     logger.info(f"Client connected. Total clients: {len(connected_clients)}")
-    
-    frame_count = 0
-    last_time = time.time()
-    
+
+    interval = 1.0 / STATUS_HZ
+    last_frame_id = -1
+
     try:
         while True:
-            frame_start = time.time()
-            
-            # Capture frame from camera
-            if camera is None or not camera.isOpened():
-                # Update physics even when camera is not available
-                # This ensures keyboard/button controls still work
-                drone_simulator.update_physics()
-                
-                await websocket.send_json({
-                    "error": "Camera not available",
-                    "drone_status": drone_simulator.get_status(),
-                    "gesture": {
-                        "name": None,
-                        "confidence": 0.0
-                    },
-                    "timestamp": time.time()
-                })
-                await asyncio.sleep(0.04)  # Match the same frame rate as normal operation
-                continue
-            
-            ret, frame = camera.read()
-            if not ret:
-                # Update physics even when frame capture fails
-                # This ensures keyboard/button controls still work
-                drone_simulator.update_physics()
-                
-                await websocket.send_json({
-                    "error": "Failed to capture frame",
-                    "drone_status": drone_simulator.get_status(),
-                    "gesture": {
-                        "name": None,
-                        "confidence": 0.0
-                    },
-                    "timestamp": time.time()
-                })
-                await asyncio.sleep(0.04)  # Match the same frame rate as normal operation
-                continue
-            
-            # Flip frame horizontally for mirror effect
-            frame = cv2.flip(frame, 1)
-            
-            # Process gesture detection on every frame for continuous tracking
-            frame_count += 1
-            gesture_name, confidence, is_new_gesture = None, 0.0, False
-            
-            if gesture_pipeline is not None:
-                try:
-                    # Process every frame for continuous hand tracking visualization
-                    gesture_name, confidence, is_new_gesture, annotated_frame = gesture_pipeline.process_frame(frame)
-                    # Always use annotated frame to show continuous hand landmarks
-                    frame = annotated_frame
-                except Exception as e:
-                    logger.error(f"Error in gesture detection: {e}")
-            
-            # Execute drone command ONLY on new stable gestures
-            drone_response = drone_simulator.get_status()
-            if gesture_name and is_new_gesture:
-                logger.info(f"Executing command for new gesture: {gesture_name} (confidence: {confidence:.2f})")
-                drone_response = drone_simulator.execute_gesture_command(gesture_name, confidence, exclusive=True)
-            
-            # Update telemetry
-            drone_simulator.update_physics()
-            
-            # Resize frame for faster transmission (optional - maintains aspect ratio)
-            height, width = frame.shape[:2]
-            if width > 640:
-                scale = 640 / width
-                new_width = 640
-                new_height = int(height * scale)
-                frame = cv2.resize(frame, (new_width, new_height), interpolation=cv2.INTER_LINEAR)
-            
-            # Convert frame to base64 with higher quality
-            encode_params = [
-                cv2.IMWRITE_JPEG_QUALITY, 95,  # Higher quality (was 80)
-                cv2.IMWRITE_JPEG_OPTIMIZE, 1    # Optimize encoding
-            ]
-            _, buffer = cv2.imencode('.jpg', frame, encode_params)
-            frame_base64 = base64.b64encode(buffer.tobytes()).decode('utf-8')
-            
-            # Send data to frontend
-            response_data = {
-                "frame": frame_base64,
-                "gesture": {
-                    "name": gesture_name,
-                    "confidence": confidence
-                },
-                "drone_status": drone_response,
-                "timestamp": time.time()
+            tick_start = time.time()
+
+            with latest_lock:
+                frame_id = latest["frame_id"]
+                frame = latest["frame"]
+                gesture = dict(latest["gesture"])
+                error = latest["error"]
+
+            message = {
+                "drone_status": drone_status_snapshot(),
+                "gesture": gesture,
+                "timestamp": time.time(),
             }
-            
-            await websocket.send_json(response_data)
-            
-            # Dynamic frame rate control - maintain ~25 FPS for smooth continuous tracking
-            elapsed = time.time() - frame_start
-            target_frame_time = 0.04  # 25 FPS - balance between smoothness and performance
-            sleep_time = max(0.001, target_frame_time - elapsed)
-            await asyncio.sleep(sleep_time)
-            
-            # Log FPS occasionally
-            if frame_count % 100 == 0:
-                current_time = time.time()
-                fps = 100 / (current_time - last_time)
-                logger.info(f"Streaming FPS: {fps:.1f}")
-                last_time = current_time
-            
+            if frame is not None and frame_id != last_frame_id:
+                message["frame"] = frame
+                last_frame_id = frame_id
+            if error:
+                message["error"] = error
+
+            await websocket.send_json(message)
+
+            elapsed = time.time() - tick_start
+            await asyncio.sleep(max(0.001, interval - elapsed))
+
     except WebSocketDisconnect:
         logger.info("Client disconnected")
     except Exception as e:
