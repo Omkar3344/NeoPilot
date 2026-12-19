@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import { Text } from '@react-three/drei';
 
 /**
@@ -7,7 +7,8 @@ import { Text } from '@react-three/drei';
  * game view, so the app shows them only when toggled on (header button or G).
  *
  * Note: drei's <Text> downloads its font from a CDN, so these labels need a
- * network connection.
+ * network connection. They sit in their own Suspense boundary so the rest of
+ * the scene keeps rendering while the font loads (or if it never does).
  */
 const DebugAxes = () => (
   <group>
@@ -42,7 +43,9 @@ const DebugAxes = () => (
       <meshStandardMaterial color="#10b981" emissive="#10b981" emissiveIntensity={0.3} />
     </mesh>
     
-    {/* Coordinate System Labels - Enhanced with better styling */}
+    {/* Coordinate System Labels - own Suspense so a slow/failed font fetch
+        never blanks the whole Canvas */}
+    <Suspense fallback={null}>
     <Text
       position={[16, 1, 0]}
       rotation={[0, 0, 0]}
@@ -116,6 +119,7 @@ const DebugAxes = () => (
     >
       NEOPILOT
     </Text>
+    </Suspense>
   </group>
 );
 
