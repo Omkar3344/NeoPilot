@@ -1,12 +1,19 @@
 // Game mode course: rings to fly through in order, plus obstacles to avoid.
-// World axes match the simulator: +Z is forward, +X is right, +Y is up.
-// The drone only moves along these axes (forward/back, strafe, climb), so the
-// course is laid out as a corridor heading down +Z.
+// World axes match the simulator: +Z is forward from the pad, +Y is up, and
+// the drone's right (facing +Z) is -X. The course is a corridor heading down +Z.
 
 export const RING_RADIUS = 3.2;      // inner radius of each ring (m)
-export const RING_PASS_RADIUS = 3.4; // how close to the centre counts as a pass
 export const DRONE_RADIUS = 0.7;     // collision size of the drone
-export const START_LIVES = 3;
+
+// Difficulty presets. passRadius is how close to a ring's centre counts as
+// flying through it (the ring itself is RING_RADIUS); towers/mines are how
+// many to place between each pair of rings (a random count in [min, max]).
+export const DIFFICULTIES = {
+  easy: { label: 'Easy', lives: 5, passRadius: 4.2, towers: [0, 1], mines: [0, 1] },
+  normal: { label: 'Normal', lives: 3, passRadius: 3.4, towers: [1, 1], mines: [1, 2] },
+  hard: { label: 'Hard', lives: 2, passRadius: 2.7, towers: [1, 2], mines: [2, 3] },
+};
+export const DIFFICULTY_ORDER = ['easy', 'normal', 'hard'];
 export const RING_POINTS = 100;
 export const CRASH_PENALTY = 50;
 export const INVULNERABLE_MS = 2000; // grace period after a crash
@@ -80,12 +87,14 @@ export function isClearOfRings(x, z, radius) {
 }
 
 /**
- * A fresh random set of obstacles: one striped tower and one or two
- * floating mines between each pair of rings. Positions that would crowd a
- * ring or its approach are rejected and re-rolled.
+ * A fresh random set of obstacles: striped towers and floating mines between
+ * each pair of rings, how many depending on the difficulty. Positions that
+ * would crowd a ring or its approach are rejected and re-rolled.
  */
-export function generateLayout(seed = Math.floor(Math.random() * 2 ** 31)) {
+export function generateLayout(difficulty = 'normal', seed = Math.floor(Math.random() * 2 ** 31)) {
+  const preset = DIFFICULTIES[difficulty] || DIFFICULTIES.normal;
   const rand = mulberry32(seed);
+  const count = ([min, max]) => min + Math.floor(rand() * (max - min + 1));
   const towers = [];
   const mines = [];
   const spacedOut = (x, z, radius) =>
@@ -95,7 +104,8 @@ export function generateLayout(seed = Math.floor(Math.random() * 2 ** 31)) {
     const a = RINGS[i - 1];
     const b = RINGS[i];
 
-    for (let tries = 0; tries < 40; tries++) {
+    const towerCount = count(preset.towers);
+    for (let n = 0; n < towerCount; n++) for (let tries = 0; tries < 40; tries++) {
       const f = 0.2 + rand() * 0.6;
       const offset = (rand() < 0.5 ? -1 : 1) * (3 + rand() * 9);
       const radius = 1.2 + rand() * 0.5;
@@ -106,7 +116,7 @@ export function generateLayout(seed = Math.floor(Math.random() * 2 ** 31)) {
       break;
     }
 
-    const mineCount = rand() < 0.5 ? 1 : 2;
+    const mineCount = count(preset.mines);
     for (let m = 0; m < mineCount; m++) {
       for (let tries = 0; tries < 40; tries++) {
         const f = 0.15 + rand() * 0.7;
@@ -126,7 +136,7 @@ export function generateLayout(seed = Math.floor(Math.random() * 2 ** 31)) {
       }
     }
   }
-  return { seed, towers, mines };
+  return { seed, difficulty, towers, mines };
 }
 
 /** Height of a mine at time t (seconds). Shared by rendering and collisions. */

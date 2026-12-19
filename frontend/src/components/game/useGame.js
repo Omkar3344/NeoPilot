@@ -1,30 +1,54 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  RINGS, RING_PASS_RADIUS, DRONE_RADIUS, START_LIVES,
+  RINGS, DRONE_RADIUS, DIFFICULTIES,
   RING_POINTS, CRASH_PENALTY, INVULNERABLE_MS, mineY, gameClock, generateLayout,
 } from './course';
 
-const BEST_KEY = 'neopilot.game.bestTime';
+const LEADERBOARD_KEY = 'neopilot.game.leaderboard';
+const DIFFICULTY_KEY = 'neopilot.game.difficulty';
+const OLD_BEST_KEY = 'neopilot.game.bestTime'; // single best time from before difficulties
+const TOP_N = 5;
 
-function loadBest() {
+/** { easy: [{ time, score, date }], normal: [...], hard: [...] }, fastest first. */
+function loadLeaderboard() {
+  let board = {};
+  try { board = JSON.parse(localStorage.getItem(LEADERBOARD_KEY)) || {}; } catch { board = {}; }
+  for (const d of Object.keys(DIFFICULTIES)) if (!Array.isArray(board[d])) board[d] = [];
+  // Carry an old single best time over into Normal
   try {
-    const v = parseFloat(localStorage.getItem(BEST_KEY));
-    return Number.isFinite(v) ? v : null;
+    const old = parseFloat(localStorage.getItem(OLD_BEST_KEY));
+    if (Number.isFinite(old) && board.normal.length === 0) {
+      board.normal.push({ time: old, score: null, date: null });
+    }
+    localStorage.removeItem(OLD_BEST_KEY);
+  } catch { /* storage unavailable */ }
+  return board;
+}
+
+function saveLeaderboard(board) {
+  try { localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(board)); } catch { /* storage unavailable */ }
+}
+
+function loadDifficulty() {
+  try {
+    const d = localStorage.getItem(DIFFICULTY_KEY);
+    return DIFFICULTIES[d] ? d : 'normal';
   } catch {
-    return null;
+    return 'normal';
   }
 }
 
-function freshRun(best, layout) {
+function freshRun(difficulty, layout) {
   return {
-    layout,               // random towers and mines for this course
+    difficulty,
+    layout,                // random towers and mines for this course
     status: 'ready',       // ready | running | finished | over
     nextRing: 0,
     score: 0,
-    lives: START_LIVES,
+    lives: DIFFICULTIES[difficulty].lives,
     startedAt: null,       // performance.now() when the run began
     finishTime: null,      // seconds, once finished
-    best,
+    rank: null,            // 0-based place on the leaderboard, if the run made it
     invulnerableUntil: 0,
     event: null,           // { text, kind, at }
   };
@@ -36,10 +60,16 @@ function freshRun(best, layout) {
  *
  * A run starts on take-off. Fly through the rings in order; hitting a tower
  * or mine costs a life and knocks the drone back. Landing mid-run ends it.
+ * Finished runs go on a top-5 leaderboard per difficulty.
  */
 export default function useGame({ active, droneData, onCrash, onGameOver }) {
   const run = useRef(null);
-  if (run.current === null) run.current = freshRun(loadBest(), generateLayout());
+  const board = useRef(null);
+  if (board.current === null) board.current = loadLeaderboard();
+  if (run.current === null) {
+    const d = loadDifficulty();
+    run.current = freshRun(d, generateLayout(d));
+  }
   const lastDistance = useRef(0);
   const wasFlying = useRef(false);
   const [, setVersion] = useState(0);
@@ -51,7 +81,15 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
 
   const restart = useCallback(() => {
     // A reset puts the drone back on the pad with a new random course
-    run.current = freshRun(run.current.best, generateLayout());
+    const d = run.current.difficulty;
+    run.current = freshRun(d, generateLayout(d));
+    bump();
+  }, []);
+
+  const setDifficulty = useCallback((d) => {
+    if (!DIFFICULTIES[d] || run.current.status === 'running') return;
+    try { localStorage.setItem(DIFFICULTY_KEY, d); } catch { /* storage unavailable */ }
+    run.current = freshRun(d, generateLayout(d));
     bump();
   }, []);
 
@@ -66,7 +104,8 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
     const wasReset = lastDistance.current > 0 && dist === 0;
     lastDistance.current = dist;
     if (wasReset) {
-      run.current = freshRun(run.current.best, generateLayout());
+      const d = run.current.difficulty;
+      run.current = freshRun(d, generateLayout(d));
       bump();
     }
 
@@ -76,7 +115,7 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
 
     // Take-off starts a new run (unless one is already going)
     if (flying && !wasFlying.current && g.status !== 'running') {
-      run.current = freshRun(g.best, g.layout);
+      run.current = freshRun(g.difficulty, g.layout);
       run.current.status = 'running';
       run.current.startedAt = performance.now();
       say('Go! Fly through ring 1', 'info');
@@ -91,13 +130,14 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
     wasFlying.current = flying;
 
     const r = run.current;
+    const preset = DIFFICULTIES[r.difficulty];
     if (r.status === 'running' && flying) {
       const p = droneData.position || {};
       const px = p.x || 0, py = p.y || 0, pz = p.z || 0;
 
       // ---- Rings ----
       const ring = RINGS[r.nextRing];
-      if (ring && Math.hypot(px - ring.x, py - ring.y, pz - ring.z) < RING_PASS_RADIUS) {
+      if (ring && Math.hypot(px - ring.x, py - ring.y, pz - ring.z) < preset.passRadius) {
         r.nextRing += 1;
         r.score += RING_POINTS;
         changed = true;
@@ -108,12 +148,18 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
           r.score += timeBonus + lifeBonus;
           r.finishTime = t;
           r.status = 'finished';
-          const isBest = r.best == null || t < r.best;
-          if (isBest) {
-            r.best = t;
-            try { localStorage.setItem(BEST_KEY, String(t)); } catch { /* storage unavailable */ }
-          }
-          say(isBest ? 'New best time!' : 'Course complete!', 'win');
+
+          // Leaderboard: fastest times first, keep the top 5
+          const list = board.current[r.difficulty];
+          const entry = { time: t, score: r.score, date: new Date().toISOString() };
+          list.push(entry);
+          list.sort((a, b) => a.time - b.time);
+          list.splice(TOP_N);
+          const rank = list.indexOf(entry);
+          r.rank = rank >= 0 ? rank : null;
+          saveLeaderboard(board.current);
+
+          say(rank === 0 ? 'New best time!' : 'Course complete!', 'win');
         } else {
           say(`Ring ${r.nextRing}/${RINGS.length}  +${RING_POINTS}`, 'ring');
         }
@@ -165,5 +211,10 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [droneData, active]);
 
-  return { game: run.current, restart };
+  return {
+    game: run.current,
+    leaderboard: board.current[run.current.difficulty],
+    restart,
+    setDifficulty,
+  };
 }

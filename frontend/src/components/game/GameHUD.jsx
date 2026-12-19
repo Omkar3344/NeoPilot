@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Heart, Trophy, Timer, Target, RotateCcw } from 'lucide-react';
-import { RINGS, START_LIVES } from './course';
+import { RINGS, DIFFICULTIES, DIFFICULTY_ORDER } from './course';
 
 function fmt(seconds) {
   if (seconds == null) return '--:--.-';
@@ -39,8 +39,34 @@ const EVENT_STYLE = {
   win: 'border-amber-300/50 bg-amber-500/20 text-amber-100',
 };
 
-export default function GameHUD({ game, onPlayAgain }) {
+/** Top-5 fastest times for the current difficulty. */
+function Leaderboard({ entries, highlight }) {
+  if (!entries.length) {
+    return <div className="text-xs text-slate-500">No finished runs yet. Be the first!</div>;
+  }
+  return (
+    <ol className="space-y-1 text-sm">
+      {entries.map((e, i) => (
+        <li
+          key={`${e.time}-${i}`}
+          className={`flex items-center justify-between rounded-md px-2 py-1 tabular-nums ${
+            i === highlight ? 'bg-amber-400/20 text-amber-100' : 'bg-white/5 text-slate-200'
+          }`}
+        >
+          <span className="w-5 text-left font-semibold text-slate-400">{i + 1}.</span>
+          <span className="flex-1 text-left font-semibold">{fmt(e.time)}</span>
+          <span className="text-xs text-slate-400">{e.score != null ? `${e.score} pts` : ''}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export default function GameHUD({ game, leaderboard = [], onPlayAgain, onDifficulty }) {
   const [, refresh] = useState(0);
+  const preset = DIFFICULTIES[game.difficulty];
+  const best = leaderboard[0]?.time ?? null;
+  const canChangeDifficulty = game.status !== 'running';
 
   // Fade messages out after a couple of seconds
   const event = game.event;
@@ -65,10 +91,30 @@ export default function GameHUD({ game, onPlayAgain }) {
       )}
 
       {/* Score panel */}
-      <div className="pointer-events-none absolute right-4 top-4 z-20 w-56 rounded-xl border border-white/10 bg-slate-950/70 p-3 text-white shadow-xl backdrop-blur-md">
+      <div className="absolute right-4 top-4 z-20 w-56 rounded-xl border border-white/10 bg-slate-950/70 p-3 text-white shadow-xl backdrop-blur-md">
         <div className="mb-2 flex items-center justify-between">
           <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-cyan-300">Game mode</span>
           <span className="text-lg font-bold tabular-nums">{game.score}</span>
+        </div>
+        {/* Difficulty: locked while a run is in progress */}
+        <div
+          className="mb-2.5 flex rounded-lg bg-slate-900/80 p-0.5 ring-1 ring-white/5"
+          title={canChangeDifficulty ? 'Difficulty (starts a new course)' : 'Land or finish the run to change difficulty'}
+        >
+          {DIFFICULTY_ORDER.map((d) => (
+            <button
+              key={d}
+              disabled={!canChangeDifficulty}
+              onClick={() => onDifficulty?.(d)}
+              className={`flex-1 rounded-md py-1 text-[11px] font-semibold ${
+                d === game.difficulty
+                  ? 'bg-slate-700/80 text-white ring-1 ring-white/10'
+                  : 'text-slate-400 enabled:hover:text-slate-200 disabled:opacity-40'
+              }`}
+            >
+              {DIFFICULTIES[d].label}
+            </button>
+          ))}
         </div>
         <div className="grid grid-cols-2 gap-y-1.5 text-xs text-slate-300">
           <span className="flex items-center gap-1.5"><Target className="h-3.5 w-3.5 text-emerald-300" /> Rings</span>
@@ -78,10 +124,10 @@ export default function GameHUD({ game, onPlayAgain }) {
           <span className="flex items-center gap-1.5"><Timer className="h-3.5 w-3.5 text-cyan-300" /> Time</span>
           <span className="text-right font-semibold tabular-nums text-white"><RunClock game={game} /></span>
           <span className="flex items-center gap-1.5"><Trophy className="h-3.5 w-3.5 text-amber-300" /> Best</span>
-          <span className="text-right font-semibold tabular-nums text-white">{fmt(game.best)}</span>
+          <span className="text-right font-semibold tabular-nums text-white">{fmt(best)}</span>
           <span className="flex items-center gap-1.5"><Heart className="h-3.5 w-3.5 text-rose-300" /> Lives</span>
           <span className="flex justify-end gap-0.5">
-            {Array.from({ length: START_LIVES }, (_, i) => (
+            {Array.from({ length: preset.lives }, (_, i) => (
               <Heart
                 key={i}
                 className={`h-3.5 w-3.5 ${i < game.lives ? 'fill-rose-500 text-rose-500' : 'text-slate-600'}`}
@@ -96,7 +142,7 @@ export default function GameHUD({ game, onPlayAgain }) {
         <div className="pointer-events-none absolute bottom-40 left-1/2 z-20 w-[420px] -translate-x-1/2 rounded-xl border border-cyan-400/20 bg-slate-950/75 px-4 py-3 text-center text-sm text-slate-200 backdrop-blur-md">
           <div className="mb-1 font-semibold text-cyan-200">Ring run</div>
           Take off to start the clock. Fly through all {RINGS.length} glowing rings in order,
-          and dodge the striped towers and floating mines. You have {START_LIVES} lives.
+          and dodge the striped towers and floating mines. You have {preset.lives} lives on {preset.label}.
         </div>
       )}
 
@@ -116,8 +162,12 @@ export default function GameHUD({ game, onPlayAgain }) {
             <div className={`text-2xl font-bold ${game.status === 'finished' ? 'text-amber-300' : 'text-rose-300'}`}>
               {game.status === 'finished' ? 'Course complete!' : 'Game over'}
             </div>
-            {game.event?.kind === 'win' && game.event.text === 'New best time!' && (
+            <div className="mt-1 text-xs uppercase tracking-wider text-slate-400">{preset.label}</div>
+            {game.rank === 0 && (
               <div className="mt-1 text-sm font-semibold text-emerald-300">New best time!</div>
+            )}
+            {game.rank > 0 && (
+              <div className="mt-1 text-sm font-semibold text-emerald-300">#{game.rank + 1} on the leaderboard</div>
             )}
             <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
               <div className="rounded-lg bg-white/5 p-2">
@@ -130,6 +180,12 @@ export default function GameHUD({ game, onPlayAgain }) {
                   {game.status === 'finished' ? fmt(game.finishTime) : `${game.nextRing}/${RINGS.length}`}
                 </div>
               </div>
+            </div>
+            <div className="mt-4 text-left">
+              <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
+                <Trophy className="h-3.5 w-3.5" /> Top {preset.label} times
+              </div>
+              <Leaderboard entries={leaderboard} highlight={game.rank} />
             </div>
             <button
               onClick={onPlayAgain}

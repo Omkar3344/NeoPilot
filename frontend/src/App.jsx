@@ -599,7 +599,7 @@ function App() {
       body: JSON.stringify(body),
     }).catch((error) => console.error(`Error calling ${path}:`, error));
 
-  const { game, restart: restartGame } = useGame({
+  const { game, leaderboard, restart: restartGame, setDifficulty } = useGame({
     active: realisticBackground,
     droneData,
     onCrash: (hit) => postDrone('/drone/knockback', { x: hit.x, y: hit.y, z: hit.z }),
@@ -880,7 +880,7 @@ function App() {
             cameraFollow={cameraFollow}
           />
 
-          {realisticBackground && <GameHUD game={game} onPlayAgain={resetDrone} />}
+          {realisticBackground && <GameHUD game={game} leaderboard={leaderboard} onPlayAgain={resetDrone} onDifficulty={setDifficulty} />}
 
           {/* Floating camera: drag by its title bar, resize from the corner */}
           {showWebcam && isCameraDetached && (
