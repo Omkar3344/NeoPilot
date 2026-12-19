@@ -1,0 +1,121 @@
+/* NeoPilot flight HUD: thin-line, glowing, game-cockpit styling.
+   System font stacks only, so nothing is downloaded and it works offline. */
+
+.hud-root {
+  --hud: #22d3ee;
+  --hud-soft: rgba(34, 211, 238, 0.55);
+  --hud-faint: rgba(34, 211, 238, 0.22);
+  --hud-text: #e6fbff;
+  --hud-label: rgba(165, 243, 252, 0.62);
+  --hud-amber: #fbbf24;
+  --hud-red: #fb7185;
+  --hud-green: #4ade80;
+  --hud-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Mono', 'Roboto Mono', Consolas, 'Liberation Mono', monospace;
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  color: var(--hud-text);
+  user-select: none;
+  overflow: hidden;
+}
+
+/* Subtle screen treatment: vignette + scanlines + frame corners */
+.hud-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(2, 6, 14, 0.5) 100%);
+}
+.hud-scanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 3px);
+  mix-blend-mode: overlay;
+}
+.hud-corner {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-color: var(--hud-soft);
+  border-style: solid;
+  border-width: 0;
+  filter: drop-shadow(0 0 4px rgba(34, 211, 238, 0.6));
+}
+.hud-corner.tl { top: 8px; left: 8px; border-top-width: 2px; border-left-width: 2px; }
+.hud-corner.tr { top: 8px; right: 8px; border-top-width: 2px; border-right-width: 2px; }
+.hud-corner.bl { bottom: 8px; left: 8px; border-bottom-width: 2px; border-left-width: 2px; }
+.hud-corner.br { bottom: 8px; right: 8px; border-bottom-width: 2px; border-right-width: 2px; }
+
+/* Angled-corner glass panel */
+.hud-panel {
+  position: relative;
+  background: linear-gradient(135deg, rgba(6, 22, 34, 0.72), rgba(6, 18, 30, 0.42));
+  border: 1px solid rgba(34, 211, 238, 0.26);
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: inset 0 0 24px rgba(34, 211, 238, 0.06);
+}
+.hud-panel::before,
+.hud-panel::after {
+  content: '';
+  position: absolute;
+  width: 20px;
+  height: 2px;
+  background: var(--hud);
+  box-shadow: 0 0 8px var(--hud);
+}
+.hud-panel::before { top: 0; left: 14px; }
+.hud-panel::after { bottom: 0; right: 14px; }
+
+.hud-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--hud-label);
+}
+.hud-num {
+  font-family: var(--hud-mono);
+  font-variant-numeric: tabular-nums;
+}
+.hud-glow { text-shadow: 0 0 8px rgba(34, 211, 238, 0.65); }
+.hud-svg { overflow: visible; filter: drop-shadow(0 0 2.5px rgba(34, 211, 238, 0.65)); }
+.hud-svg text {
+  font-family: var(--hud-mono);
+  font-variant-numeric: tabular-nums;
+  /* dark outline keeps numbers readable over bright scenery */
+  paint-order: stroke;
+  stroke: rgba(2, 8, 14, 0.72);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+}
+.hud-root .hud-label,
+.hud-root .hud-num { text-shadow: 0 0 2px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.6); }
+.hud-alert {
+  background: rgba(4, 14, 24, 0.8);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+/* Radar sweep */
+.hud-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0deg 290deg, rgba(34, 211, 238, 0.04) 300deg, rgba(34, 211, 238, 0.3) 360deg);
+  animation: hud-spin 3.6s linear infinite;
+}
+@keyframes hud-spin { to { transform: rotate(360deg); } }
+
+.hud-blink { animation: hud-blink 1s steps(2, start) infinite; }
+@keyframes hud-blink { to { visibility: hidden; } }
+
+.hud-pulse { animation: hud-pulse 2.2s ease-in-out infinite; }
+@keyframes hud-pulse { 50% { opacity: 0.45; } }
+
+.hud-idle-ring { animation: hud-spin 6s linear infinite; transform-origin: 50% 50%; transform-box: fill-box; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-sweep, .hud-blink, .hud-pulse, .hud-idle-ring { animation: none; }
+}

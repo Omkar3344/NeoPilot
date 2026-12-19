@@ -126,7 +126,9 @@ def initialize_systems():
             min_gesture_confidence=config['gesture_classification']['min_confidence'],
             consistency_frames=config['temporal_smoothing']['consistency_frames'],
             cooldown_time=config['temporal_smoothing']['cooldown_time'],
-            enable_visualization=config['visualization']['enable']
+            enable_visualization=config['visualization']['enable'],
+            model_complexity=config['hand_detection'].get('model_complexity', 1),
+            sensitivity_presets=config.get('sensitivity')
         )
         logger.info("Improved gesture pipeline initialized successfully")
         

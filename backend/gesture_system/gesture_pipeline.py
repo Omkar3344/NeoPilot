@@ -26,7 +26,9 @@ class GesturePipeline:
         min_gesture_confidence: float = 0.7,
         consistency_frames: int = 5,
         cooldown_time: float = 0.5,
-        enable_visualization: bool = True
+        enable_visualization: bool = True,
+        model_complexity: int = 1,
+        sensitivity_presets: Optional[Dict] = None
     ):
         """
         Initialize the complete gesture detection pipeline
@@ -38,11 +40,15 @@ class GesturePipeline:
             consistency_frames: Frames needed for consistent gesture
             cooldown_time: Minimum time between gesture changes
             enable_visualization: Whether to draw landmarks on frames
+            model_complexity: MediaPipe hand model, 0 = lite (faster), 1 = full
+            sensitivity_presets: Optional {'low'|'medium'|'high': {...}} from
+                config.yaml, used by adjust_sensitivity()
         """
         # Initialize components
         self.hand_detector = HandDetector(
             min_detection_confidence=min_detection_confidence,
-            min_tracking_confidence=min_tracking_confidence
+            min_tracking_confidence=min_tracking_confidence,
+            model_complexity=model_complexity
         )
         
         self.feature_extractor = FeatureExtractor()
@@ -56,6 +62,7 @@ class GesturePipeline:
         )
         
         self.enable_visualization = enable_visualization
+        self.sensitivity_presets = sensitivity_presets or {}
         
         # Performance tracking
         self.frame_count = 0
@@ -116,7 +123,11 @@ class GesturePipeline:
         landmarks_array = self.hand_detector.extract_landmarks_array(hand_landmarks)
         
         # Step 3: Extract features
-        features = self.feature_extractor.extract_features(landmarks_array)
+        # Pass the frame size so geometry is measured in true proportions
+        frame_height, frame_width = frame.shape[:2]
+        features = self.feature_extractor.extract_features(
+            landmarks_array, image_size=(frame_width, frame_height)
+        )
         
         # Step 4: Classify gesture
         raw_gesture, raw_confidence = self.gesture_classifier.classify(features)
@@ -242,7 +253,9 @@ class GesturePipeline:
         Args:
             sensitivity: 'low' (very stable), 'medium' (balanced), 'high' (responsive)
         """
-        self.temporal_smoother.adjust_sensitivity(sensitivity)
+        self.temporal_smoother.adjust_sensitivity(
+            sensitivity, self.sensitivity_presets.get(sensitivity)
+        )
         logging.info(f"Sensitivity adjusted to: {sensitivity}")
     
     def reset(self):
