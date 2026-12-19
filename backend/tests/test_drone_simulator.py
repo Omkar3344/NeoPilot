@@ -55,3 +55,20 @@ def test_left_moves_to_the_drones_left_side():
     _fly(drone, 'left')
     assert drone.position['x'] > 0.1
     assert drone.rotation['roll'] > 0
+
+
+def test_turn_right_raises_compass_heading_and_flies_that_way():
+    # Compass heading is -yaw: turning right lowers yaw
+    drone = flying_drone()
+    _fly(drone, 'turn_right', seconds=1.5)
+    assert drone.rotation['yaw'] < -45
+    drone.position = {"x": 0.0, "y": 2.0, "z": 0.0}
+    _fly(drone, 'go_forward')
+    # Nose now points toward the drone's old right (-X)
+    assert drone.position['x'] < -0.1
+
+
+def test_turn_left_lowers_compass_heading():
+    drone = flying_drone()
+    _fly(drone, 'turn_left', seconds=1.0)
+    assert drone.rotation['yaw'] > 30

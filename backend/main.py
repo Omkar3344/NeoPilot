@@ -353,9 +353,11 @@ class DroneCommand(BaseModel):
 async def execute_drone_command(cmd: DroneCommand):
     """
     Execute a drone command via keyboard input
-    Accepts commands: "go_forward", "back", "left", "right", "up", "down", "stop", "land", "reset"
+    Accepts commands: "go_forward", "back", "left", "right", "up", "down",
+    "turn_left", "turn_right", "stop", "land", "reset"
     """
-    valid_commands = ["go_forward", "back", "left", "right", "up", "down", "stop", "land", "reset"]
+    valid_commands = ["go_forward", "back", "left", "right", "up", "down",
+                      "turn_left", "turn_right", "stop", "land", "reset"]
     command = cmd.command
     
     if command not in valid_commands:
@@ -398,7 +400,7 @@ async def stop_drone_movement(direction: str):
     Stop movement in a specific direction
     Accepts: "go_forward", "back", "left", "right", "up", "down"
     """
-    valid_directions = ["go_forward", "back", "left", "right", "up", "down"]
+    valid_directions = ["go_forward", "back", "left", "right", "up", "down", "turn_left", "turn_right"]
     if direction not in valid_directions:
         raise HTTPException(
             status_code=400,

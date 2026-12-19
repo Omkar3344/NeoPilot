@@ -29,14 +29,15 @@ class DroneSimulator:
         self.acceleration = 14.0        # horizontal thrust (units/s^2)
         self.vertical_acceleration = 10.0
         self.drag = 2.2                 # velocity damping coefficient (per second)
-        self.yaw_speed = 90.0           # turn rate on left/right (deg/s)
+        self.yaw_speed = 60.0           # turn rate for turn_left/turn_right (deg/s)
 
         # Global speed multiplier controlled from the UI (scales top speed,
         # thrust and turn rate together). 1.0 = normal.
         self.speed_multiplier = 1.0
 
         # Movement directions that are mutually managed for gesture control
-        self.MOVEMENT_KEYS = {"go_forward", "back", "left", "right", "up", "down"}
+        self.MOVEMENT_KEYS = {"go_forward", "back", "left", "right", "up", "down",
+                              "turn_left", "turn_right"}
         self.max_tilt = 22.0            # max banking/pitch angle (degrees)
         self.tilt_smoothing = 8.0       # how fast the body eases toward target tilt
         self.ground_level = 0.0         # collision floor for the drone
@@ -95,6 +96,20 @@ class DroneSimulator:
             eff_max_vspeed = self.max_vertical_speed * m
             eff_accel = self.acceleration * m
             eff_vaccel = self.vertical_acceleration * m
+
+            # --- Turning (yaw) ---
+            # yaw is the counter-clockwise turn seen from above: +yaw swings the
+            # nose toward +X, which is the drone's LEFT. So turning right lowers
+            # yaw. (The HUD shows the compass heading as -yaw.)
+            turn_input = 0
+            if "turn_left" in self.active_movements:
+                turn_input += 1
+            if "turn_right" in self.active_movements:
+                turn_input -= 1
+            if turn_input:
+                # Kept continuous (not wrapped to +-180) so the 3D model eases
+                # smoothly instead of spinning the long way round at the seam.
+                self.rotation["yaw"] += turn_input * self.yaw_speed * m * dt
 
             # Heading unit vector (drone faces +Z by default). Left/right STRAFE
             # (translate sideways) instead of rotating, so the drone actually

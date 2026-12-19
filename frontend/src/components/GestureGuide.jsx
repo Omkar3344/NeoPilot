@@ -51,6 +51,7 @@ const GestureGuide = ({ activeGesture, isFlying }) => {
           <li>Hold each pose for about a second until the card lights up.</li>
           <li>Your hand can be anywhere in the camera view, palm facing the camera.</li>
           <li>Moving is just counting fingers: 1 forward, 2 back, 3 left, 4 right.</li>
+          <li>To turn, raise your pinky: pinky alone turns left, pinky plus index (rock sign) turns right.</li>
           <li>Good, even lighting makes detection much more reliable.</li>
         </ul>
       </div>

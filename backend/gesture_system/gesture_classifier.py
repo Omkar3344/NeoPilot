@@ -26,6 +26,8 @@ class GestureClassifier:
     - UP:         Thumbs up 👍  (thumb only, pointing up)
     - DOWN:       Thumbs down 👎 (thumb only, pointing down)
     - RESET:      OK sign 👌    (thumb + index pinch, other three extended)
+    - TURN_LEFT:  Pinky 🤙      (pinky only; thumb may be out, a shaka)
+    - TURN_RIGHT: Rock 🤘       (index + pinky, middle and ring curled)
     """
     
     UP = 'up'                    # Thumbs up (other fingers closed)
@@ -37,6 +39,8 @@ class GestureClassifier:
     LEFT = 'left'                # 3 fingers (index + middle + ring)
     RIGHT = 'right'              # 4 fingers, thumb tucked
     RESET = 'reset'              # OK sign (thumb + index circle)
+    TURN_LEFT = 'turn_left'      # Pinky only / shaka (pinky + thumb)
+    TURN_RIGHT = 'turn_right'    # Rock sign (index + pinky)
 
     # Thumb-tip to index-tip distance (palm lengths) below which it's a pinch
     PINCH_RATIO = 0.45
@@ -58,7 +62,9 @@ class GestureClassifier:
             5: self.STOP,
             6: self.LEFT,
             7: self.RIGHT,
-            8: self.RESET
+            8: self.RESET,
+            9: self.TURN_LEFT,
+            10: self.TURN_RIGHT,
         }
         
         # Reverse mapping
@@ -67,7 +73,7 @@ class GestureClassifier:
         # Classification statistics
         self.classification_counts = {gesture: 0 for gesture in self.gesture_labels.values()}
         
-        logging.info("GestureClassifier initialized with 9 precise gestures")
+        logging.info("GestureClassifier initialized with 11 precise gestures")
     
     def classify(self, features: Dict) -> Tuple[Optional[str], float]:
         """
@@ -153,6 +159,14 @@ class GestureClassifier:
         if index_ext and middle_ext and ring_ext and not pinky_ext:
             return self._result(self.LEFT, confidence)
 
+        # Rock sign (index + pinky, middle and ring curled) -> TURN RIGHT
+        if index_ext and not middle_ext and not ring_ext and pinky_ext:
+            return self._result(self.TURN_RIGHT, confidence)
+
+        # Pinky only (thumb either way, so a shaka 🤙 works too) -> TURN LEFT
+        if not index_ext and not middle_ext and not ring_ext and pinky_ext:
+            return self._result(self.TURN_LEFT, confidence)
+
         # No clear gesture detected
         return None, 0.0
 
@@ -191,7 +205,9 @@ class GestureClassifier:
             self.STOP: "🖐 Stop - Open palm (all 5 fingers) - Hover/Stop",
             self.LEFT: "🤟 Left - 3 fingers (index + middle + ring) - Move left",
             self.RIGHT: "🖖 Right - 4 fingers (no thumb) - Move right",
-            self.RESET: "👌 Reset - OK sign (thumb + index circle) - Reset drone position"
+            self.RESET: "👌 Reset - OK sign (thumb + index circle) - Reset drone position",
+            self.TURN_LEFT: "🤙 Turn left - Pinky only (thumb optional) - Rotate left",
+            self.TURN_RIGHT: "🤘 Turn right - Rock sign (index + pinky) - Rotate right",
         }
         return descriptions.get(gesture, "Unknown gesture")
     

@@ -1,5 +1,5 @@
 /*
- * The nine hand gestures the backend recognises, in the order a new pilot
+ * The eleven hand gestures the backend recognises, in the order a new pilot
  * learns them. `command` matches the gesture name the backend sends.
  */
 export const GESTURES = [
@@ -12,6 +12,8 @@ export const GESTURES = [
   { command: 'right', emoji: '🖖', name: 'Right', how: '4 fingers, thumb tucked', group: 'move' },
   { command: 'up', emoji: '👍', name: 'Climb', how: 'Thumbs up', group: 'move' },
   { command: 'down', emoji: '👎', name: 'Descend', how: 'Thumbs down', group: 'move' },
+  { command: 'turn_left', emoji: '🤙', name: 'Turn left', how: 'Pinky only (thumb optional)', group: 'move' },
+  { command: 'turn_right', emoji: '🤘', name: 'Turn right', how: 'Rock sign: index + pinky', group: 'move' },
 ];
 
 export const GESTURE_BY_COMMAND = Object.fromEntries(GESTURES.map((g) => [g.command, g]));

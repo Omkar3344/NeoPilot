@@ -48,7 +48,9 @@ const TelemetryPanel = ({ droneData }) => {
   const pos = droneData.position || { x: 0, y: 0, z: 0 };
   const rot = droneData.rotation || { pitch: 0, yaw: 0, roll: 0 };
   const homeDist = Math.hypot(pos.x || 0, pos.z || 0);
-  const heading = (((rot.yaw || 0) % 360) + 360) % 360;
+  // Compass heading: turning right increases it (the simulator's yaw is the
+  // opposite, counter-clockwise turn)
+  const heading = (((-(rot.yaw || 0)) % 360) + 360) % 360;
 
   return (
     <div className="p-4 space-y-4">

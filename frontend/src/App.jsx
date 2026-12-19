@@ -454,6 +454,10 @@ function App() {
       'd': 'right',
       'D': 'right',
       'ArrowRight': 'right',
+      'q': 'turn_left',
+      'Q': 'turn_left',
+      'e': 'turn_right',
+      'E': 'turn_right',
       ' ': 'stop', // Space key
       'Space': 'stop', // Space code
       'z': 'up',
@@ -507,7 +511,7 @@ function App() {
       }
 
       // Stop movement for movement commands (not for stop/land)
-      if (command && ['go_forward', 'back', 'left', 'right', 'up', 'down'].includes(command)) {
+      if (command && ['go_forward', 'back', 'left', 'right', 'up', 'down', 'turn_left', 'turn_right'].includes(command)) {
         stopMovement(command);
       }
       

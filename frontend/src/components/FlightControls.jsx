@@ -14,6 +14,8 @@ const KEY_GROUPS = [
       { keys: ['S', '↓'], action: 'Back' },
       { keys: ['A', '←'], action: 'Left' },
       { keys: ['D', '→'], action: 'Right' },
+      { keys: ['Q'], action: 'Turn left' },
+      { keys: ['E'], action: 'Turn right' },
       { keys: ['Z'], action: 'Climb' },
       { keys: ['X'], action: 'Descend' },
     ],

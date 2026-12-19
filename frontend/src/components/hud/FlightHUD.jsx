@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowUp, ArrowDown, ArrowLeft, ArrowRight, ChevronsUp, ChevronsDown,
-  Hand, PlaneLanding, PlaneTakeoff, RotateCcw, AlertTriangle, Home,
+  Hand, PlaneLanding, PlaneTakeoff, RotateCcw, AlertTriangle, Home, Undo2, Redo2,
 } from 'lucide-react';
 import { HeadingTape, VerticalTape, VerticalSpeedBar, AttitudeIndicator, PitchLadder, Radar } from './instruments';
 import './hud.css';
@@ -27,6 +27,8 @@ const COMMANDS = {
   back: { label: 'BACK', hint: '2 fingers', icon: ArrowDown },
   left: { label: 'LEFT', hint: '3 fingers', icon: ArrowLeft },
   right: { label: 'RIGHT', hint: '4 fingers', icon: ArrowRight },
+  turn_left: { label: 'TURN LEFT', hint: 'pinky', icon: Undo2 },
+  turn_right: { label: 'TURN RIGHT', hint: 'rock sign', icon: Redo2 },
   up: { label: 'CLIMB', hint: 'thumbs up', icon: ChevronsUp },
   down: { label: 'DESCEND', hint: 'thumbs down', icon: ChevronsDown },
   stop: { label: 'HOVER', hint: 'open palm', icon: Hand },
@@ -351,7 +353,7 @@ const FlightHUD = ({ droneData, gesture, isConnected, cameraMode, cameraFollow }
 
       {/* Heading */}
       <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)' }}>
-        <HeadingTape heading={rot.yaw || 0} width={Math.round(Math.min(440, viewWidth * 0.42))} />
+        <HeadingTape heading={-(rot.yaw || 0)} width={Math.round(Math.min(440, viewWidth * 0.42))} />
       </div>
 
       {/* Status alert under the compass */}
