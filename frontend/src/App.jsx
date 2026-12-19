@@ -16,7 +16,10 @@ import FlightControls from './components/FlightControls';
 import GameWorld from './components/game/GameWorld';
 import GameHUD from './components/game/GameHUD';
 import useGame from './components/game/useGame';
+import { sound } from './audio/sound';
 import {
+  Volume2,
+  VolumeX,
   Video,
   VideoOff,
   Activity,
@@ -603,6 +606,24 @@ function App() {
     onGameOver: () => postDrone('/drone/command', { command: 'land' }),
   });
 
+  // ---- Sound: motor hum follows the flight, one-shots for events ----
+  const [muted, setMuted] = useState(sound.muted);
+  useEffect(() => sound.onMuteChange(setMuted), []);
+  const prevFlyingRef = useRef(false);
+  useEffect(() => {
+    const flying = !!droneData.is_flying;
+    sound.setFlight(flying, droneData.speed || 0, 0);
+    if (flying !== prevFlyingRef.current) sound.play(flying ? 'takeoff' : 'land');
+    prevFlyingRef.current = flying;
+  }, [droneData]);
+  const gameEventAt = realisticBackground ? game.event?.at : undefined;
+  useEffect(() => {
+    if (!gameEventAt) return;
+    const kind = game.event?.kind;
+    if (['ring', 'crash', 'win', 'over'].includes(kind)) sound.play(kind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameEventAt]);
+
   const viewValue = cameraFollow ? cameraMode : 'free';
   const setView = (id) => {
     if (id === 'free') {
@@ -658,6 +679,13 @@ function App() {
             title={showWebcam ? 'Hide camera feed' : 'Show camera feed'}
           >
             {showWebcam ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+          </IconToggle>
+          <IconToggle
+            active={!muted}
+            onClick={() => { sound.start(); sound.setMuted(!muted); }}
+            title={muted ? 'Turn sound on' : 'Mute sound'}
+          >
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           </IconToggle>
           <IconToggle
             active={showAxes}
