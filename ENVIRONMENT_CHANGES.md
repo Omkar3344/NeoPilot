@@ -1,336 +1,116 @@
-# NeoPilot Environment and Gesture Improvements
+# NeoPilot: gesture system and 3D environment notes
 
-## Summary
-This document outlines the recent improvements made to fix gesture conflicts and create an enhanced 3D environment.
+This file explains how the gesture system and the 3D scene work today and why they are built that way. For setup and running, see [README.md](README.md).
 
-## 1. Gesture System Fixes
+It replaces an older version of this file that described thumb-direction gestures (STOP vs GO_FORWARD told apart by finger spread). That design was dropped because it confused gestures too often.
 
-### Problem Identified
-- **STOP** and **GO_FORWARD** gestures were being detected as the same gesture
-- Movement directions were confusing (altitude vs forward/back)
+## 1. Gesture recognition
 
-### Solutions Implemented
+### No trained model
 
-#### A. Gesture Separation (backend/gesture_system/gesture_classifier.py)
-```python
-# STOP gesture - requires WIDE finger spread
-if extended_count >= 4 and finger_spread > 0.15 and palm_facing_camera:
-    return GestureResult("stop", confidence=0.96, info="fingers spread wide")
+Gestures are recognised by rules in `backend/gesture_system/`. There is no TensorFlow model and no `best_gesture_model.h5`. Each frame goes through:
 
-# GO_FORWARD gesture - requires CLOSE fingers
-elif extended_count >= 4 and finger_spread < 0.15 and palm_facing_camera:
-    return GestureResult("go_forward", confidence=0.94, info="fingers together")
-```
+1. `hand_detector.py`: MediaPipe Hands returns 21 landmarks for one hand.
+2. `feature_extractor.py`: turns the landmarks into features. The important ones are a graded score per finger (0 = curled, 1 = extended), each finger's reach measured in palm lengths, the thumb-to-index distance, the palm size, and the thumb's own direction.
+3. `gesture_classifier.py`: maps the features to a gesture and a confidence.
+4. `temporal_smoother.py`: only lets a gesture through once it has been seen for `consistency_frames` frames at or above `min_confidence`, with a `cooldown_time` between different gestures.
+5. `gesture_pipeline.py`: runs the steps above and draws the landmarks onto the frame sent to the browser.
 
-**Key Distinction**: 
-- STOP = Open palm with fingers **SPREAD WIDE** (finger_spread > 0.15)
-- GO_FORWARD = Open palm with fingers **TOGETHER** (finger_spread < 0.15)
+### Why finger counts
 
-#### B. Detection Priority
-- STOP is now checked **before** GO_FORWARD in the detection sequence
-- This prevents misclassification when fingers are wide apart
+MediaPipe is very reliable at telling which fingers are extended, and unreliable at telling which way a thumb points. So most commands are a number of raised fingers. The thumb's direction is only used to tell thumbs up from thumbs down, and only once the thumb is clearly out of the fist.
 
-### Updated Gesture Descriptions
+The classifier checks poses in this order, most specific first:
 
-| Gesture | Hand Position | Key Feature | Detection Threshold |
-|---------|---------------|-------------|---------------------|
-| STOP | Open palm facing camera | Fingers SPREAD WIDE | finger_spread > 0.15 |
-| GO_FORWARD | Open palm facing camera | Fingers TOGETHER | finger_spread < 0.15 |
-| UP | All fingers extended upward | Palm facing camera | - |
-| DOWN | All fingers pointing down | Palm facing down | - |
-| LEFT | Thumb pointing left | Wrist-to-thumb angle | - |
-| RIGHT | Thumb pointing right | Wrist-to-thumb angle | - |
-| BACK | Palm facing away | Palm normal check | - |
-| LAND | Closed fist | All fingers down | - |
+| Order | Pose | Gesture |
+|---|---|---|
+| 1 | Thumb and index pinched, middle, ring and pinky reaching out | `reset` (OK sign) |
+| 2 | Index, middle, ring and pinky out, thumb out | `stop` (open palm) |
+| 2 | Index, middle, ring and pinky out, thumb tucked | `right` |
+| 3 | No fingers out, thumb out and pointing up | `up` |
+| 3 | No fingers out, thumb out and pointing down | `down` |
+| 3 | No fingers out, thumb tucked | `land` (fist) |
+| 4 | Index only | `go_forward` |
+| 4 | Index + middle | `back` |
+| 4 | Index + middle + ring | `left` |
 
-## 2. Axis Mapping Corrections
+A thumb pointing sideways out of a fist is deliberately not a gesture.
 
-### Standardized Coordinate System
-All files now use consistent axis mapping:
+### Confidence
 
-```
-X-axis: LEFT (-) / RIGHT (+)
-Y-axis: DOWN (-) / UP (+) = ALTITUDE
-Z-axis: BACK (-) / FORWARD (+)
-```
+Confidence is computed from how clear-cut the least certain finger is, not a fixed number per gesture. A half-bent finger, or a thumb halfway between tucked and out, gives a low confidence, and the smoother rejects it instead of firing a command. Both the smoother and `DroneSimulator.execute_gesture_command` require 0.7.
 
-### Files Updated
+Thresholds that are easy to tune are class constants in `gesture_classifier.py`:
 
-#### A. backend/drone_simulator.py
-- Added `yaw_angle` field for future rotation tracking
-- Clarified axis mappings in `_apply_gesture_acceleration()`
-- Each gesture now clearly maps to correct axis:
-  ```python
-  "go_forward": velocity["z"] += accel  # Z+ = forward
-  "back": velocity["z"] -= accel         # Z- = backward
-  "left": velocity["x"] -= accel         # X- = left
-  "right": velocity["x"] += accel        # X+ = right
-  "up": velocity["y"] += accel * 1.5     # Y+ = altitude increase
-  "down": velocity["y"] -= accel         # Y- = altitude decrease
-  ```
+- `PINCH_RATIO = 0.45`: thumb-to-index distance, in palm lengths, that counts as a pinch.
+- `OK_MIN_REACH = 1.0`: how far middle, ring and pinky must reach in an OK sign. A fist curls them back to about 0.7, so this stops a fist being read as `reset`.
+- `THUMB_VERTICAL_RAMP = (0.4, 0.7)`: below 0.4 the thumb is sideways, above 0.7 it is clearly up or down.
 
-#### B. frontend/src/components/DroneModel.jsx
-- **Fixed position mapping** to use correct axes
-- Changed from: `[position.x, (position.z + offset), position.y]` ❌
-- Changed to: `[position.x, position.y, position.z]` ✅
-- Removed incorrect axis swapping logic
-- Backend coordinates now map directly to Three.js space
+### Regression tests
 
-## 3. Enhanced 3D Environment
+`backend/tests/test_gesture_classifier.py` runs the extractor, classifier and smoother on real MediaPipe landmarks from labelled photos (`tests/fixtures/hand_photos.json`), plus rotated, mirrored, shrunk and stretched copies. `left` and `right` are built by editing an open palm. The tests also pin down past bugs: an upright fist read as thumbs up, a tilted thumbs up getting high confidence, and a half-tucked thumb flipping between `stop` and `right`.
 
-### Visual Improvements
-
-#### A. Enhanced Lighting System
-```jsx
-// Multiple light sources for better atmosphere
-<ambientLight intensity={0.6} />
-<directionalLight position={[20, 25, 15]} intensity={1.5} castShadow />
-<directionalLight position={[-15, 15, -15]} intensity={0.5} color="#8b5cf6" />
-<pointLight position={[0, 15, 0]} intensity={0.8} color="#60a5fa" />
-<hemisphereLight skyColor="#60a5fa" groundColor="#1e293b" intensity={0.4} />
-```
-
-**Benefits**:
-- Better shadow definition
-- More atmospheric depth
-- Purple and blue accent lighting
-- Sky-ground hemisphere lighting for realism
-
-#### B. Ground Plane
-```jsx
-<mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
-  <planeGeometry args={[100, 100]} />
-  <meshStandardMaterial color="#0f172a" roughness={0.8} metalness={0.2} />
-</mesh>
-```
-
-**Features**:
-- Large 100x100 unit plane
-- Dark slate color matching theme
-- Receives drone shadows
-- Realistic material properties
-
-#### C. 3D Axis Indicators
-
-**X-Axis (Red)** - Left/Right
-- 15-unit long cylinder with cone arrow
-- Red color with emissive glow
-- Positioned along ground level
-
-**Y-Axis (Green)** - Altitude
-- 15-unit vertical cylinder with cone arrow
-- Green color with emissive glow
-- Shows upward direction clearly
-
-**Z-Axis (Blue)** - Forward/Back
-- 15-unit long cylinder with cone arrow
-- Blue color with emissive glow
-- Indicates forward movement direction
-
-#### D. Enhanced Text Labels
-```jsx
-// Directional labels with better visibility
-<Text position={[16, 1, 0]} fontSize={1.5} color="#ef4444" outlineWidth={0.1}>
-  RIGHT (+X)
-</Text>
-<Text position={[-16, 1, 0]} fontSize={1.5} color="#ef4444" outlineWidth={0.1}>
-  LEFT (-X)
-</Text>
-<Text position={[0, 1, 16]} fontSize={1.5} color="#3b82f6" outlineWidth={0.1}>
-  FORWARD (+Z)
-</Text>
-<Text position={[0, 1, -16]} fontSize={1.5} color="#3b82f6" outlineWidth={0.1}>
-  BACK (-Z)
-</Text>
-<Text position={[0, 16, 0]} fontSize={1.5} color="#10b981" outlineWidth={0.1}>
-  UP (+Y)
-</Text>
-```
-
-**Improvements**:
-- Larger font size (1.5 units)
-- Clear directional labels (LEFT, RIGHT, FORWARD, BACK, UP)
-- Thicker black outline for better contrast
-- Color-coded by axis (Red=X, Blue=Z, Green=Y)
-
-#### E. Enhanced Boundary Box
-```jsx
-// Visible corners with spheres
-{[
-  [-size, 0, -size], [size, 0, -size], [size, 0, size], [-size, 0, size],
-  [-size, size, -size], [size, size, -size], [size, size, size], [-size, size, size]
-].map((pos, i) => (
-  <mesh key={i} position={pos}>
-    <sphereGeometry args={[0.2, 8, 8]} />
-    <meshStandardMaterial color="#8b5cf6" emissive="#8b5cf6" />
-  </mesh>
-))}
-```
-
-**Features**:
-- Purple colored boundary lines (increased opacity to 0.4)
-- Thicker lines (lineWidth: 2)
-- Glowing corner spheres for better depth perception
-- Clearly shows flight boundaries (15x15x15 cube)
-
-#### F. Grid Enhancement
-```jsx
-<Grid
-  infiniteGrid
-  cellSize={1}
-  cellThickness={1}
-  sectionSize={5}
-  sectionThickness={2}
-  sectionColor={[0.5, 0.7, 1]}
-  cellColor={[0.2, 0.3, 0.5]}
-  fadeDistance={60}
-  fadeStrength={1.5}
-/>
-```
-
-**Improvements**:
-- Brighter section lines for better visibility
-- Larger fade distance (60 units)
-- 5-unit sections for easier distance estimation
-- Enhanced contrast between cells and sections
-
-#### G. Branding Element
-```jsx
-<Text position={[-13, 0.3, -13]} rotation={[-Math.PI / 2, 0, 0]}>
-  NEOPILOT
-</Text>
-```
-- Large "NEOPILOT" text on ground
-- Located in corner for reference
-- Semi-transparent with outline
-
-## 4. Testing Instructions
-
-### Step 1: Restart Backend
-```powershell
+```bash
 cd backend
-python main.py
+python -m pytest tests
 ```
 
-### Step 2: Test Gesture Separation
-1. **STOP Gesture**: 
-   - Open palm facing camera
-   - Spread fingers WIDE apart
-   - Should show "Stop" with high confidence
+Run them after changing any threshold.
 
-2. **GO_FORWARD Gesture**:
-   - Open palm facing camera
-   - Keep fingers CLOSE together
-   - Should show "Go Forward" with high confidence
+## 2. Drone movement
 
-### Step 3: Test Movement Directions
-| Gesture | Expected Movement | Axis |
-|---------|------------------|------|
-| UP | Drone rises (altitude increases) | Y+ |
-| DOWN | Drone descends (altitude decreases) | Y- |
-| LEFT | Drone moves left | X- |
-| RIGHT | Drone moves right | X+ |
-| GO_FORWARD | Drone moves forward | Z+ |
-| BACK | Drone moves backward | Z- |
-| STOP | Drone hovers in place | - |
+### Axes
 
-### Step 4: Visual Environment Check
-- ✅ Ground plane visible with dark slate color
-- ✅ Red/Blue/Green axis arrows visible and glowing
-- ✅ Purple boundary box with corner spheres
-- ✅ Grid with 1-unit cells and 5-unit sections
-- ✅ Directional labels readable (RIGHT, LEFT, FORWARD, BACK, UP)
-- ✅ Enhanced lighting with shadows
-- ✅ "NEOPILOT" branding on ground
+The backend and Three.js use the same coordinates, so `DroneModel.jsx` places the drone at `[x, y, z]` with no swapping:
 
-### Step 5: Speed Control Test
-- Use the slider in Flight Controls panel
-- Adjust from 0.5x (slow) to 2.0x (fast)
-- Verify drone speed changes in real-time
-
-## 5. Key Improvements Summary
-
-### Gesture System
-✅ **Fixed STOP vs GO_FORWARD conflict** using finger spread threshold (0.15)
-✅ **Reordered detection priority** to check STOP before GO_FORWARD
-✅ **Updated descriptions** to emphasize differences
-
-### Movement System
-✅ **Corrected axis mappings** across all files
-✅ **Fixed DroneModel position mapping** (removed axis swapping)
-✅ **Added clear documentation** in code comments
-✅ **Standardized coordinate system** (X=left/right, Y=altitude, Z=forward/back)
-
-### Visual Environment
-✅ **Enhanced lighting** with multiple sources and shadows
-✅ **Added ground plane** with realistic materials
-✅ **3D axis indicators** with arrows and emissive glow
-✅ **Improved text labels** with better contrast and size
-✅ **Enhanced boundary box** with visible corners
-✅ **Better grid** with improved contrast and fade
-✅ **Atmospheric effects** using hemisphere lighting
-
-## 6. Technical Details
-
-### Finger Spread Calculation
-The `finger_spread` value is calculated in `feature_extractor.py`:
-```python
-# Average distance between adjacent fingertips
-finger_spread = sum([
-    distance(landmarks[8], landmarks[12]),   # index to middle
-    distance(landmarks[12], landmarks[16]),  # middle to ring
-    distance(landmarks[16], landmarks[20])   # ring to pinky
-]) / 3
+```
+X: left (-) / right (+)
+Y: down (-) / up (+), i.e. altitude
+Z: back (-) / forward (+)
 ```
 
-- Values > 0.15 = Wide spread (STOP)
-- Values < 0.15 = Close together (GO_FORWARD)
+### Physics
 
-### Three.js Coordinate System
-Three.js uses a right-handed coordinate system:
-- X-axis: Right is positive
-- Y-axis: Up is positive
-- Z-axis: Towards viewer is positive (out of screen)
+`drone_simulator.py` moves the drone with velocity, acceleration and drag instead of fixed steps:
 
-Our drone simulator matches this directly, making the mapping straightforward.
+- Forward and back follow the drone's heading. Left and right strafe sideways rather than rotate.
+- The body tilts (pitch and roll, up to 22°) toward the direction of travel and eases back when it stops.
+- The drone can't go below the ground, and `down` is ignored at ground level.
+- `stop` takes off to 2 m when landed and hovers when flying. `land` drops to the ground and clears all movement.
+- Gesture control is exclusive: a new movement gesture replaces the old one, so you can change direction without showing `stop` first. Keyboard control adds directions together, so `W` + `A` moves diagonally, and releasing a key calls `POST /drone/stop/{direction}`.
+- The UI speed slider sets a multiplier that scales top speed, acceleration and turn rate together.
 
-## 7. Future Enhancements (Optional)
+## 3. 3D environment
 
-### Potential Improvements
-- [ ] Add sky dome or skybox for better atmosphere
-- [ ] Add particle effects for drone propellers
-- [ ] Add trail effect showing drone path
-- [ ] Add distance markers on ground grid
-- [ ] Add wind indicators
-- [ ] Add altitude zones with different colors
-- [ ] Add sound effects for gestures and movements
+All of this lives in `frontend/src`.
 
-## 8. Troubleshooting
+### Drone model
 
-### If Gestures Still Conflict
-1. Check finger spread value in console logs
-2. Adjust threshold in `gesture_classifier.py` (line 5-8)
-3. Increase difference: STOP > 0.18, GO_FORWARD < 0.12
+`components/DroneModel.jsx`, with `components/drone/droneGeometry.js` and `droneTextures.js`, builds a realistic quadcopter procedurally: body, arms, motors, spinning propellers, a camera gimbal and generated textures. Nothing is loaded from a model file.
 
-### If Movement Directions Wrong
-1. Verify backend axis comments in `drone_simulator.py`
-2. Check DroneModel.jsx position mapping (should be [x, y, z])
-3. Restart both backend and frontend
+### Two scenes
 
-### If Environment Not Visible
-1. Check browser console for Three.js errors
-2. Verify all imports in App.jsx
-3. Clear browser cache and reload
-4. Check WebGL support in browser
+A header button switches between:
 
-## Files Modified
+- **Grid scene** (default): dark ground, a grid with 1-unit cells and 5-unit sections, and `StudioEnvironment.jsx`, a soft-box reflection rig built from glowing panels and rendered once into a cube map, so the metal and glass look right. It needs no download, so it works offline.
+- **Realistic scene**: an HDR sky (`public/bloem_field_sunrise_2k.exr`) for lighting and reflections, and `Scenery.jsx`, a landscape scattered with a fixed random seed so it looks the same every run, with a clear area around the drone.
 
-1. `backend/gesture_system/gesture_classifier.py` - Gesture separation logic
-2. `backend/drone_simulator.py` - Axis mappings and yaw_angle
-3. `frontend/src/components/DroneModel.jsx` - Position mapping fix
-4. `frontend/src/App.jsx` - Enhanced environment and lighting
+The realistic scene also gets bloom, vignette and anti-aliasing post-processing.
 
----
+### Camera modes
 
-**Status**: ✅ All changes implemented and ready for testing
-**Next Step**: Restart backend and test gesture separation with finger spread distinction
+`CameraRig` in `App.jsx` has five modes: `default`, `chase`, `first-person` (from the drone's gimbal), `cinematic` and `top-down`. The camera follows the drone smoothly and never drops below 1.5 m outside first-person view.
+
+### Flight HUD
+
+`components/hud/FlightHUD.jsx` and `instruments.jsx` draw a game-style HUD over the 3D view: speed, altitude, climb rate, heading, battery, the flight trail and callouts for events such as take-off and landing. It only reads the telemetry the app already receives and works out the rest (climb rate, trail) in the browser.
+
+### Axis guides
+
+`components/DebugAxes.jsx` draws red, green and blue X, Y and Z arrows with LEFT, RIGHT, FORWARD, BACK and UP labels. They are hidden by default because they clutter the view. Turn them on with the header button or the `G` key; the choice is saved in `localStorage`. The labels use drei's `<Text>`, which fetches its font from a CDN, so they need an internet connection.
+
+## 4. Troubleshooting
+
+- **Two gestures get confused**: watch the confidence in the UI. Low values mean a finger is half bent. Tune the constants above, then run the tests.
+- **Drone moves the wrong way**: check the axes with `G`. Backend and frontend should both use `[x, y, z]` as above.
+- **Scene is blank**: check the browser console for WebGL or Three.js errors. The realistic scene also needs the `.exr` file in `frontend/public`.

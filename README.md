@@ -1,474 +1,220 @@
 # 🛸 NeoPilot
 
-> **Real-time hand gesture recognition for immersive 3D drone control**
+> Fly a simulated 3D drone with hand gestures from your webcam.
 
-![Project Status](https://img.shields.io/badge/Status-Active-green)
-![Python Version](https://img.shields.io/badge/Python-3.11.9-blue)
-![React Version](https://img.shields.io/badge/React-18.2.0-blue)
-![License](https://img.shields.io/badge/License-Educational-orange)
+NeoPilot is a local web app. A Python backend reads your webcam, finds your hand with MediaPipe, works out which gesture you are making with a set of geometric rules, and drives a drone simulator. A React frontend shows the camera feed, a 3D drone scene and a flight HUD, and talks to the backend over a WebSocket.
 
-## 📋 Project Overview
+There is **no machine learning model to train or download**. Earlier versions used a TensorFlow model (`best_gesture_model.h5`); that is gone. Gestures are now recognised by counting which fingers are extended, which needs no training data and works the same on every machine.
 
-This project showcases a **cutting-edge web-based 3D virtual drone simulation system** that is controlled through real-time hand gestures. The system pairs MediaPipe hand tracking with a geometric rule-based gesture classifier and a modern frontend, offering an immersive and intuitive drone piloting experience without the need for traditional controllers.
+## Features
 
-### 🎯 Key Highlights
+- **9 gestures**, recognised from finger counts (see the table below), with a graded confidence score and temporal smoothing so a half-made gesture doesn't fire a command.
+- **Drone physics**: velocity, acceleration, drag, banking on turns, a ground floor, battery drain and flight telemetry.
+- **Keyboard control** as an alternative to gestures.
+- **3D scene** (React Three Fiber): a procedurally modelled quadcopter, a grid "studio" scene or a realistic HDR landscape with post-processing, five camera modes, and optional X/Y/Z axis guides.
+- **Flight HUD** over the 3D view: speed, altitude, climb rate, heading, battery, trail and event callouts.
+- **Laptop or phone camera**: switch to a phone running an IP-webcam app from the UI.
+- **Regression tests** for the gesture classifier, built from real MediaPipe landmarks.
 
-- **Real-time Gesture Detection**: Uses webcam input for instant hand tracking
-- **Rule-based Gesture Recognition**: MediaPipe hand landmarks classified by explicit geometric rules (no training required) with temporal smoothing for stability  
-- **3D Drone Simulation**: Realistic drone physics and movement in 3D space
-- **Live Telemetry**: Real-time flight metrics including speed, distance, and battery status
-- **Modern UI/UX**: Dark-themed responsive interface built with latest web technologies
-- **Cross-platform**: Works on Windows, macOS, and Linux
+## Gestures
 
-## 🛠️ Tech Stack
+Hold the gesture steady, palm toward the camera, in good light.
 
-### Backend Architecture
-| Technology | Version | Purpose |
-|------------|---------|---------|
-| **Python** | 3.11.9 | Core backend language |
-| **FastAPI** | 0.104.1 | High-performance web framework |
-| **OpenCV** | 4.8.1.78 | Computer vision and camera input |
-| **MediaPipe** | 0.10.8 | Hand landmark detection |
-| **NumPy** | latest | Geometric feature extraction & rule-based classification |
-| **WebSocket** | 12.0 | Real-time bidirectional communication |
-| **Uvicorn** | 0.24.0 | ASGI server for FastAPI |
+| Gesture | Hand pose | Drone action |
+|---|---|---|
+| 🖐 `stop` | Open palm, all 5 fingers out | Take off when landed, hover when flying |
+| ✊ `land` | Fist, all fingers closed | Land |
+| ☝️ `go_forward` | Index finger only | Move forward |
+| ✌️ `back` | Index + middle | Move backward |
+| 🤟 `left` | Index + middle + ring | Strafe left |
+| 🖖 `right` | Four fingers, thumb tucked in | Strafe right |
+| 👍 `up` | Thumbs up | Climb |
+| 👎 `down` | Thumbs down | Descend |
+| 👌 `reset` | OK sign (thumb and index touching, other three out) | Reset the drone |
 
-### Frontend Architecture
-| Technology | Version | Purpose |
-|------------|---------|---------|
-| **React** | 18.2.0 | Frontend UI framework |
-| **Vite** | 5.0.8 | Next-generation build tool |
-| **Tailwind CSS** | 3.3.6 | Utility-first CSS framework |
-| **React Three Fiber** | 8.15.12 | 3D graphics and drone simulation |
-| **Three.js** | 0.158.0 | 3D library for WebGL |
-| **Lucide React** | 0.294.0 | Modern icon library |
-| **Framer Motion** | 10.16.16 | Animation library |
+A movement gesture keeps the drone moving in that direction until you show another gesture. Show `stop` to hover. Commands only fire at a confidence of 0.7 or higher.
 
-### Development Tools
-- **Node.js** 16+ and npm
-- **Python Virtual Environment** (venv)
-- **VS Code** (recommended IDE)
-- **Git** for version control
+### Keyboard controls
 
-## ✨ Features
+| Key | Action |
+|---|---|
+| `W` / `↑` | Forward |
+| `S` / `↓` | Back |
+| `A` / `←` | Left |
+| `D` / `→` | Right |
+| `Z` | Up |
+| `X` | Down |
+| `Space` | Take off / hover |
+| `L` | Land |
+| `G` | Show or hide the axis guides |
 
-### 🔍 Core Functionality
-- **Real-time Hand Tracking**: Advanced computer vision for accurate hand detection
-- **10 Gesture Commands**: Comprehensive control scheme for all drone operations
-- **3D Visualization**: Interactive 3D environment with realistic drone physics
-- **Live Camera Feed**: Real-time webcam display with hand positioning guides
-- **Flight Telemetry**: Comprehensive metrics dashboard
+Keys can be combined (for example `W` + `A`), and a movement stops when you release its key.
 
-### 🎮 Gesture Commands
-| Gesture | Action | Description | Confidence Threshold |
-|---------|--------|-------------|---------------------|
-| 🖐️ Open Palm Up | **Takeoff** | Launch drone to hover altitude | 70% |
-| ✊ Closed Fist | **Land** | Safely land the drone | 70% |
-| 👆 Point Forward | **Move Forward** | Advance drone in forward direction | 70% |
-| 👇 Point Backward | **Move Backward** | Move drone backwards | 70% |
-| 👈 Point Left | **Move Left** | Strafe drone to the left | 70% |
-| 👉 Point Right | **Move Right** | Strafe drone to the right | 70% |
-| 🤟 L-Shape | **Rotate Left** | Counter-clockwise rotation | 70% |
-| 🤟 Reverse L | **Rotate Right** | Clockwise rotation | 70% |
-| ✌️ Peace Sign | **Hover** | Maintain current position | 70% |
-| 🖖 Spread Fingers | **Emergency Stop** | Immediate stop and land | 70% |
+## Requirements
 
-### 📊 Telemetry Dashboard
-- **Battery Level**: Real-time battery percentage with visual indicators
-- **Flight Speed**: Current velocity in meters per second
-- **Altitude**: Height above ground level
-- **Distance Traveled**: Total flight distance tracking
-- **Flight Time**: Active flight duration
-- **Position Coordinates**: Real-time X, Y, Z positioning
-- **Rotation Data**: Pitch, yaw, and roll measurements
+- **Python 3.11 or 3.12.** The backend needs MediaPipe's legacy `mp.solutions.hands` API, which was removed in MediaPipe 0.10.30, so `requirements.txt` pins `mediapipe>=0.10.14,<0.10.30`. Those versions have no wheels for Python 3.13, so `pip install` fails there.
+- **Node.js 18 or newer** and npm (Vite 5 needs Node 18+).
+- A **webcam**, or a phone running an IP-webcam app on the same network.
+- **Windows for the laptop webcam.** `main.py` opens the webcam with OpenCV's DirectShow backend (`cv2.CAP_DSHOW`), which only exists on Windows. On macOS and Linux the laptop camera fails to open; the phone camera and keyboard control still work.
 
-## 🚀 Quick Start Guide
+## Project structure
 
-### Prerequisites Checklist
-- ✅ **Python 3.11.9** installed
-- ✅ **Node.js 16+** and npm installed  
-- ✅ **Webcam/Camera** access enabled
-- ✅ **Git** for cloning repository
-- ✅ Your trained gesture model file (`best_gesture_model.h5`)
-
-### 📁 Project Structure
 ```
 NeoPilot/
-├── 📁 backend/                     # Python FastAPI backend
-│   ├── 📄 main.py                  # FastAPI server entry point
-│   ├── 📄 gesture_detector.py      # ML gesture recognition engine
-│   ├── 📄 drone_simulator.py       # Virtual drone physics simulation
-│   ├── 📄 requirements.txt         # Python dependencies
-│   └── 📄 start_backend.bat        # Windows startup script
-├── 📁 frontend/                    # React frontend application
-│   ├── 📁 src/
-│   │   ├── 📁 components/          # React components
-│   │   │   ├── 📄 DroneModel.jsx       # 3D drone visualization
-│   │   │   ├── 📄 WebcamFeed.jsx       # Camera feed display
-│   │   │   ├── 📄 TelemetryPanel.jsx   # Flight data dashboard
-│   │   │   ├── 📄 GestureGuide.jsx     # Interactive gesture guide
-│   │   │   └── 📄 FlightControls.jsx   # Control settings panel
-│   │   ├── 📄 App.jsx              # Main application component
-│   │   ├── 📄 main.jsx             # React entry point
-│   │   └── 📄 index.css            # Global styles
-│   ├── 📄 package.json             # Node.js dependencies
-│   ├── 📄 tailwind.config.js       # Tailwind CSS configuration
-│   ├── 📄 vite.config.js           # Vite build configuration
-│   └── 📄 start_frontend.bat       # Windows startup script
-├── 📄 best_gesture_model.h5        # Your trained ML model
-└── 📄 README.md                    # This documentation
+├── backend/
+│   ├── main.py                  # FastAPI app: REST endpoints, /ws stream, camera handling
+│   ├── drone_simulator.py       # Drone physics, commands and telemetry
+│   ├── config.yaml              # Detection, smoothing, sensitivity and camera settings
+│   ├── requirements.txt
+│   ├── start_backend.bat        # Windows: create venv, install, run
+│   ├── gesture_system/
+│   │   ├── hand_detector.py     # MediaPipe hand landmarks
+│   │   ├── feature_extractor.py # Finger scores, reach, distances, thumb direction
+│   │   ├── gesture_classifier.py# Rule-based, finger-count classifier
+│   │   ├── temporal_smoother.py # Consistency window, cooldown, min confidence
+│   │   └── gesture_pipeline.py  # Ties the above together per frame
+│   └── tests/
+│       ├── test_gesture_classifier.py
+│       └── fixtures/hand_photos.json   # Real MediaPipe landmarks from labelled photos
+└── frontend/
+    ├── public/bloem_field_sunrise_2k.exr   # HDR sky for the realistic scene
+    ├── start_frontend.bat       # Windows: install and run
+    └── src/
+        ├── App.jsx              # Layout, WebSocket, keyboard control, 3D canvas, camera rig
+        └── components/
+            ├── DroneModel.jsx, drone/      # Procedural quadcopter geometry and textures
+            ├── hud/                         # Flight HUD and instruments
+            ├── Scenery.jsx                  # Realistic landscape
+            ├── StudioEnvironment.jsx        # Reflections for the grid scene
+            ├── DebugAxes.jsx                # X/Y/Z guides
+            ├── WebcamFeed.jsx, TelemetryPanel.jsx, GestureGuide.jsx, FlightControls.jsx
 ```
 
-## 🔧 Installation & Setup
+## Running the app
 
-### 1️⃣ Clone Repository
-```bash
-git clone <your-repository-url>
-cd NeoPilot
-```
+Start the backend first, then the frontend, then open http://localhost:5173 and allow camera access if asked.
 
-### 2️⃣ Backend Setup (Python)
+### 1. Backend
 
-**Option A: Automated Setup (Windows)**
-```bash
+**Windows, one step:**
+
+```bat
 cd backend
 start_backend.bat
 ```
 
-**Option B: Manual Setup (All Platforms)**
+The script creates a `myenv` virtual environment with Python 3.12 (`py -3.12`), installs the requirements and starts the server.
+
+**Any platform, by hand:**
+
 ```bash
-# Navigate to backend directory
 cd backend
-
-# Create Python virtual environment
-python -m venv myenv
-
-# Activate virtual environment
-# Windows:
-myenv\Scripts\activate
-# macOS/Linux:
-source myenv/bin/activate
-
-# Install Python dependencies
+python3.12 -m venv myenv          # or python3.11; on Windows: py -3.12 -m venv myenv
+source myenv/bin/activate         # Windows: myenv\Scripts\activate
 pip install -r requirements.txt
-
-# Start FastAPI server
 python main.py
 ```
 
-**Backend Services:**
-- 🌐 **API Server**: http://127.0.0.1:8001
-- 🔌 **WebSocket**: ws://127.0.0.1:8001/ws
-- 📚 **API Documentation**: http://127.0.0.1:8001/docs
+The backend runs at http://127.0.0.1:8001 with auto-reload on `.py` and `.yaml` changes. Interactive API docs are at http://127.0.0.1:8001/docs. If no camera can be opened, the server still starts and logs an error; you can still fly with the keyboard or switch to a phone camera from the UI.
 
-### 3️⃣ Frontend Setup (React)
+### 2. Frontend
 
-**Option A: Automated Setup (Windows)**
-```bash
+**Windows, one step:**
+
+```bat
 cd frontend
 start_frontend.bat
 ```
 
-**Option B: Manual Setup (All Platforms)**
+**Any platform:**
+
 ```bash
-# Navigate to frontend directory
 cd frontend
-
-# Install Node.js dependencies
 npm install
-
-# Start Vite development server
 npm run dev
 ```
 
-**Frontend Access:**
-- 🎨 **Web Application**: http://localhost:5173
-- 🔥 **Hot Reload**: Enabled for development
+Other scripts: `npm run build` (production build into `dist/`), `npm run preview`, `npm run lint`.
 
-### 4️⃣ Model Configuration
+The frontend expects the backend at `127.0.0.1:8001`, and the backend only accepts browser requests from `localhost:5173` / `127.0.0.1:5173` (CORS). If you change either port, update `App.jsx` and the CORS list in `main.py`.
 
-1. **Place your trained model**: Ensure `best_gesture_model.h5` is in the root directory
-2. **Verify model compatibility**: Check that your model expects 68 input features
-3. **Adjust gesture labels**: Modify `gesture_detector.py` if your model uses different labels
+### 3. Tests
 
-## 📖 Usage Instructions
+The tests cover the gesture classifier and smoother. They don't need a camera.
 
-### Starting the Application
-
-1. **Start Backend First**:
-   ```bash
-   cd backend
-   python main.py
-   ```
-   Wait for "Uvicorn running on http://127.0.0.1:8001" message
-
-2. **Start Frontend**:
-   ```bash
-   cd frontend
-   npm run dev
-   ```
-   Wait for "Local: http://localhost:5173" message
-
-3. **Open Application**: Navigate to `http://localhost:5173` in your web browser
-
-### Using Gesture Controls
-
-1. **Camera Setup**: Allow camera permissions when prompted
-2. **Hand Positioning**: Position your hand in the center guide box
-3. **Gesture Recognition**: Hold gestures steady for 1-2 seconds
-4. **Flight Control**: Watch real-time drone response in 3D view
-5. **Monitor Telemetry**: Check flight data in the right panel
-
-### Interface Navigation
-
-- **📊 Telemetry Tab**: View flight metrics and drone status
-- **🎮 Controls Tab**: Monitor flight parameters and limits  
-- **✋ Gestures Tab**: Reference guide for all hand gestures
-- **📹 Camera Feed**: Toggle webcam display on/off
-
-## 🔧 Configuration Options
-
-### Backend Configuration (`gesture_detector.py`)
-```python
-# Gesture Recognition Settings
-min_detection_confidence = 0.7    # Hand detection threshold
-min_tracking_confidence = 0.5     # Hand tracking threshold
-confidence_threshold = 0.7        # Gesture classification threshold
-
-# Model Settings
-model_path = "../best_gesture_model.h5"  # Path to your model
-input_features = 68                      # Expected model input size
+```bash
+cd backend
+source myenv/bin/activate         # Windows: myenv\Scripts\activate
+python -m pytest tests
 ```
 
-### Drone Physics (`drone_simulator.py`)
-```python
-# Movement Parameters
-movement_increment = 0.5      # Movement step size (meters)
-rotation_increment = 15.0     # Rotation step size (degrees)
-max_speed = 5.0              # Maximum flight speed (m/s)
-battery_duration = 600       # Battery life (seconds)
-```
+The fixtures are real MediaPipe landmarks from labelled hand photos, each with rotated, mirrored, shrunk and stretched variants. There are no public photos for `left` and `right`, so those are built by editing an open palm's landmarks. Run the tests after changing any threshold in `gesture_classifier.py` or `feature_extractor.py`.
 
-### Camera Settings (`main.py`)
-```python
-# Camera Configuration
-camera_index = 0             # Camera device index
-frame_width = 640           # Camera resolution width
-frame_height = 480          # Camera resolution height
-frame_rate = 30             # Target FPS
-```
+## Configuration
 
-## 🌐 API Reference
+`backend/config.yaml` holds the tunable settings:
 
-### REST Endpoints
+- `hand_detection`: MediaPipe detection and tracking confidence, model complexity.
+- `gesture_classification.min_confidence`: the confidence a gesture needs (default 0.7).
+- `temporal_smoothing`: how many consistent frames a gesture needs (`consistency_frames`), the `cooldown_time` between different gestures, and history length.
+- `sensitivity`: `low`, `medium` and `high` presets, which can also be switched at runtime with `POST /sensitivity/{level}`.
+- `camera`: laptop device id and resolution, and the phone stream path (`/video`, the IP Webcam app default).
 
-#### `GET /` - Health Check
+Drone physics (top speed, acceleration, drag, tilt, turn rate) are constants in `DroneSimulator.__init__` in `drone_simulator.py`. The speed slider in the UI scales them together through `POST /drone/speed`.
+
+Gesture thresholds (`PINCH_RATIO`, `OK_MIN_REACH`, `THUMB_VERTICAL_RAMP`) are class constants in `gesture_classifier.py`.
+
+### Using a phone camera
+
+Install an IP-webcam app on your phone (for example "IP Webcam" on Android), start its server, and enter the phone's `ip:port` (such as `192.168.1.100:8080`) in the camera dialog in the app. The phone and computer must be on the same network.
+
+## API
+
+All endpoints are on http://127.0.0.1:8001.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/` | Health check |
+| GET | `/drone/status` | Position, rotation, speed, altitude, battery, flight time, distance |
+| POST | `/drone/reset` | Reset the drone |
+| POST | `/drone/command` | Body `{"command": "<gesture name>"}`, as used by keyboard control |
+| POST | `/drone/stop/{direction}` | Stop one movement direction (key released) |
+| POST | `/drone/speed?multiplier=1.0` | Set the speed multiplier |
+| GET | `/gestures` | All gestures and their descriptions |
+| GET | `/stats` | Detection and performance statistics |
+| POST | `/sensitivity/{low\|medium\|high}` | Switch sensitivity preset |
+| GET | `/camera/status` | Current camera source and whether it is open |
+| POST | `/camera/switch?source=laptop` or `?source=phone&ip_address=...` | Change camera source |
+| WS | `/ws` | Live stream (below) |
+
+Each WebSocket message from the server looks like this:
+
 ```json
 {
-  "message": "NeoPilot API",
-  "status": "active",
-  "endpoints": { ... }
+  "frame": "<base64 JPEG with hand landmarks drawn>",
+  "gesture": { "name": "go_forward", "confidence": 0.91 },
+  "drone_status": { "position": {"x": 0, "y": 2, "z": 1.4}, "is_flying": true, "...": "..." },
+  "timestamp": 1734627600.0
 }
 ```
 
-#### `GET /drone/status` - Get Drone Status
-```json
-{
-  "position": {"x": 0.0, "y": 0.0, "z": 0.0},
-  "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0},
-  "is_flying": false,
-  "battery_level": 100.0,
-  "speed": 0.0,
-  "altitude": 0.0
-}
-```
+### Coordinate system
 
-#### `POST /drone/reset` - Reset Drone
-```json
-{
-  "message": "Drone reset to initial state",
-  "position": {"x": 0.0, "y": 0.0, "z": 0.0}
-}
-```
+The backend and the 3D scene use the same axes: **X** is left (−) / right (+), **Y** is altitude, and **Z** is back (−) / forward (+). Press `G` in the app to see them.
 
-### WebSocket Protocol (`/ws`)
+## Troubleshooting
 
-**Incoming Data:**
-```json
-{
-  "frame": "base64_encoded_image",
-  "gesture": {
-    "name": "takeoff",
-    "confidence": 0.85
-  },
-  "drone_status": { ... },
-  "timestamp": 1705234567.89
-}
-```
+- **`pip install` can't find mediapipe**: you are on Python 3.13 or newer. Create the venv with Python 3.11 or 3.12.
+- **`AttributeError` about `mp.solutions`, or NumPy errors at startup**: a MediaPipe 0.10.30+ or NumPy 2 got installed. Reinstall with `pip install -r requirements.txt` in a clean venv.
+- **No camera feed**: check that no other app is using the webcam, and try another `device_id` in `config.yaml`. On macOS and Linux the laptop camera won't open because of the DirectShow backend (see Requirements); use a phone camera there.
+- **Gestures flicker or don't fire**: improve the lighting, keep your palm facing the camera and your whole hand in frame, or try the `low` sensitivity preset. The confidence shown in the UI tells you how clear-cut the pose is.
+- **Frontend can't connect**: make sure the backend is running on port 8001 and you opened the app on port 5173.
+- **Axis labels missing**: drei's `<Text>` loads its font from a CDN, so the axis labels need an internet connection.
 
-## 🔧 Troubleshooting
+## Privacy
 
-### Common Issues & Solutions
+Everything runs on your machine. The backend binds to `127.0.0.1`, camera frames are only sent to your local browser, and nothing is stored.
 
-#### 🎥 Camera Problems
-```bash
-# Issue: Camera not detected
-# Solution: Check camera permissions and availability
-python -c "import cv2; print(cv2.VideoCapture(0).isOpened())"
+## License
 
-# Issue: Multiple camera devices
-# Solution: Try different camera indices (0, 1, 2...)
-```
-
-#### 🤖 Model Loading Issues
-```bash
-# Issue: TensorFlow compatibility errors
-# Solution: Use mock model for testing
-# Check: gesture_detector.py line 25-60 for fallback logic
-
-# Issue: Input shape mismatch
-# Solution: Verify model expects 68 features, adjust preprocessing
-```
-
-#### 🌐 Connection Problems
-```bash
-# Issue: Backend not accessible
-# Solution: Check if port 8001 is available
-netstat -an | findstr 8001
-
-# Issue: Frontend build errors
-# Solution: Clear node_modules and reinstall
-rm -rf node_modules package-lock.json
-npm install
-```
-
-#### 👋 Gesture Recognition Issues
-```bash
-# Issue: Only one gesture detected
-# Solution: Check lighting, hand positioning, and confidence threshold
-
-# Issue: Poor recognition accuracy
-# Solution: Ensure good lighting, stable hand position, clean background
-```
-
-### Performance Optimization
-
-#### System Requirements
-- **CPU**: Intel i5 or AMD Ryzen 5 (minimum)
-- **RAM**: 8GB (minimum), 16GB (recommended)
-- **GPU**: Integrated graphics sufficient, dedicated GPU preferred
-- **Camera**: 720p minimum, 1080p recommended
-
-#### Performance Tips
-```bash
-# Reduce camera resolution for better performance
-camera.set(cv2.CAP_PROP_FRAME_WIDTH, 320)
-camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 240)
-
-# Lower frame rate if needed
-await asyncio.sleep(0.066)  # ~15 FPS instead of 30 FPS
-```
-
-## 🚀 Advanced Usage
-
-### Custom Gesture Training
-
-1. **Data Collection**: Collect hand landmark data for new gestures
-2. **Model Training**: Train with TensorFlow/Keras
-3. **Integration**: Update `gesture_labels` dictionary
-4. **Testing**: Verify accuracy with test dataset
-
-### Extending Functionality
-
-#### Adding New Drone Commands
-```python
-# In drone_simulator.py
-elif gesture == "move_up" and self.is_flying:
-    self.position["z"] += self.movement_increment
-    message = "Drone moving up"
-```
-
-#### Custom UI Components
-```jsx
-// In React components
-const NewPanel = () => {
-  return (
-    <div className="glass-panel p-4">
-      {/* Your custom content */}
-    </div>
-  );
-};
-```
-
-## 📊 Performance Metrics
-
-### Benchmarks
-- **Gesture Recognition Latency**: <100ms average
-- **Camera Frame Rate**: 30 FPS (configurable)
-- **WebSocket Latency**: <50ms local network
-- **3D Rendering**: 60 FPS on modern hardware
-- **Memory Usage**: ~500MB backend, ~200MB frontend
-
-### System Resources
-```bash
-# Monitor system performance
-# CPU Usage: ~15-25% on modern processors
-# RAM Usage: ~700MB total
-# Network: Minimal (local WebSocket communication)
-```
-
-## 🛡️ Security Considerations
-
-- **Local Network Only**: Backend binds to 127.0.0.1 (localhost)
-- **No External Dependencies**: All processing done locally
-- **Camera Privacy**: Feed only processed locally, never transmitted
-- **No Data Storage**: No persistent storage of camera data or gestures
-
-## 📈 Future Enhancements
-
-### Planned Features
-- [ ] **Multi-hand Gesture Support**
-- [ ] **Voice Command Integration**
-- [ ] **VR/AR Compatibility**
-- [ ] **Mobile App Development**
-- [ ] **Multiplayer Drone Racing**
-- [ ] **AI-powered Autonomous Flight**
-- [ ] **Real Drone Hardware Integration**
-
-### Contributing
-This project is designed for educational purposes. Feel free to:
-- Fork the repository
-- Submit pull requests
-- Report issues
-- Suggest improvements
-
-## 📄 License
-
-This project is released under the **Educational License**. It is intended for:
-- Learning and educational purposes
-- Research and development
-- Non-commercial demonstrations
-- Academic projects
-
-## 🤝 Support & Community
-
-### Getting Help
-- **Documentation**: This README file
-- **Issues**: GitHub Issues page
-- **Discussions**: Community discussion board
-
-### Acknowledgments
-- **MediaPipe**: Google's hand tracking solution
-- **React Three Fiber**: 3D graphics in React
-- **FastAPI**: Modern Python web framework
-- **TensorFlow**: Machine learning platform
-
----
-
-<div align="center">
-
-**🛸 Built with ❤️ for the future of human-computer interaction**
-
-*Last Updated: July 14, 2025*
-
-</div>
+Educational use. See the repository owner for other uses.
