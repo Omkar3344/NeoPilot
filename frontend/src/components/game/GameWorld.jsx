@@ -184,6 +184,56 @@ function GuideArrow({ dronePosition, target }) {
   );
 }
 
+/**
+ * Ghost of your best run: a see-through drone that replays the saved path in
+ * step with the current run's clock, so you can race your own record.
+ */
+function GhostDrone({ ghost, startedAt }) {
+  const ref = useRef();
+  const idx = useRef(0);
+  useFrame(() => {
+    const g = ref.current;
+    if (!g) return;
+    const pts = ghost.points;
+    const t = (performance.now() - startedAt) / 1000;
+    if (t > pts[pts.length - 1][0]) { g.visible = false; return; }
+    g.visible = true;
+    // Walk forward from the last index (time only increases during a run)
+    let i = Math.min(idx.current, pts.length - 2);
+    if (pts[i][0] > t) i = 0;
+    while (i < pts.length - 2 && pts[i + 1][0] < t) i++;
+    idx.current = i;
+    const [t0, x0, y0, z0, w0] = pts[i];
+    const [t1, x1, y1, z1, w1] = pts[i + 1];
+    const f = t1 > t0 ? Math.min(1, Math.max(0, (t - t0) / (t1 - t0))) : 0;
+    g.position.set(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f);
+    g.rotation.y = ((w0 + (w1 - w0) * f) * Math.PI) / 180;
+  });
+  const mat = (
+    <meshBasicMaterial color="#a78bfa" transparent opacity={0.45} depthWrite={false} toneMapped={false} />
+  );
+  return (
+    <group ref={ref} visible={false}>
+      <mesh>{/* body */}
+        <boxGeometry args={[0.5, 0.18, 0.7]} />
+        {mat}
+      </mesh>
+      {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+        <group key={i}>
+          <mesh position={[sx * 0.4, 0, sz * 0.4]} rotation={[0, Math.atan2(sx, sz), 0]}>
+            <boxGeometry args={[0.06, 0.05, 0.6]} />
+            {mat}
+          </mesh>
+          <mesh position={[sx * 0.62, 0.08, sz * 0.62]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.18, 0.26, 20]} />
+            <meshBasicMaterial color="#c4b5fd" transparent opacity={0.6} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
 /** Start/finish line painted next to the landing pad. */
 function StartLine() {
   return (
@@ -198,8 +248,8 @@ function StartLine() {
   );
 }
 
-export default function GameWorld({ game, dronePosition }) {
-  const next = game.status === 'running' || game.status === 'ready' ? RINGS[game.nextRing] : null;
+export default function GameWorld({ game, ghost, dronePosition }) {
+  const next = ['running', 'ready', 'countdown'].includes(game.status) ? RINGS[game.nextRing] : null;
   return (
     <group>
       <StartLine />
@@ -215,6 +265,9 @@ export default function GameWorld({ game, dronePosition }) {
       {game.layout.towers.map((t, i) => <Tower key={`${game.layout.seed}-t${i}`} tower={t} />)}
       {game.layout.mines.map((m, i) => <Mine key={`${game.layout.seed}-m${i}`} mine={m} />)}
       {game.status === 'running' && <GuideArrow dronePosition={dronePosition} target={next} />}
+      {game.status === 'running' && ghost && (
+        <GhostDrone key={game.startedAt} ghost={ghost} startedAt={game.startedAt} />
+      )}
     </group>
   );
 }

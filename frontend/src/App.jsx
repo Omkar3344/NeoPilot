@@ -599,7 +599,7 @@ function App() {
       body: JSON.stringify(body),
     }).catch((error) => console.error(`Error calling ${path}:`, error));
 
-  const { game, leaderboard, restart: restartGame, setDifficulty } = useGame({
+  const { game, leaderboard, ghost, restart: restartGame, setDifficulty } = useGame({
     active: realisticBackground,
     droneData,
     onCrash: (hit) => postDrone('/drone/knockback', { x: hit.x, y: hit.y, z: hit.z }),
@@ -620,7 +620,8 @@ function App() {
   useEffect(() => {
     if (!gameEventAt) return;
     const kind = game.event?.kind;
-    if (['ring', 'crash', 'win', 'over'].includes(kind)) sound.play(kind);
+    if (['ring', 'crash', 'win', 'over', 'go'].includes(kind)) sound.play(kind);
+    else if (kind === 'count') sound.play('countdown');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameEventAt]);
 
@@ -782,6 +783,7 @@ function App() {
             {realisticBackground && (
               <GameWorld
                 game={game}
+                ghost={ghost}
                 dronePosition={[
                   droneData.position.x || 0,
                   droneData.position.y || 0,
@@ -880,7 +882,7 @@ function App() {
             cameraFollow={cameraFollow}
           />
 
-          {realisticBackground && <GameHUD game={game} leaderboard={leaderboard} onPlayAgain={resetDrone} onDifficulty={setDifficulty} />}
+          {realisticBackground && <GameHUD game={game} drone={droneData} ghost={ghost} leaderboard={leaderboard} onPlayAgain={resetDrone} onDifficulty={setDifficulty} />}
 
           {/* Floating camera: drag by its title bar, resize from the corner */}
           {showWebcam && isCameraDetached && (

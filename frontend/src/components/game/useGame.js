@@ -8,6 +8,33 @@ const LEADERBOARD_KEY = 'neopilot.game.leaderboard';
 const DIFFICULTY_KEY = 'neopilot.game.difficulty';
 const OLD_BEST_KEY = 'neopilot.game.bestTime'; // single best time from before difficulties
 const TOP_N = 5;
+const GHOST_KEY = (d) => `neopilot.game.ghost.${d}`;
+const COUNTDOWN_MS = 3000;
+const GHOST_SAMPLE_S = 0.1; // keep one point every 100 ms
+
+/** The saved best run for a difficulty: { time, points: [[t, x, y, z, yaw], ...] }. */
+function loadGhost(d) {
+  try {
+    const g = JSON.parse(localStorage.getItem(GHOST_KEY(d)));
+    return g && Array.isArray(g.points) && g.points.length > 1 ? g : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveGhost(d, time, path) {
+  const points = [];
+  let last = -Infinity;
+  for (const p of path) {
+    if (p[0] - last >= GHOST_SAMPLE_S) {
+      points.push(p.map((v) => Math.round(v * 100) / 100));
+      last = p[0];
+    }
+  }
+  const ghost = { time, points };
+  try { localStorage.setItem(GHOST_KEY(d), JSON.stringify(ghost)); } catch { /* storage unavailable */ }
+  return ghost;
+}
 
 /** { easy: [{ time, score, date }], normal: [...], hard: [...] }, fastest first. */
 function loadLeaderboard() {
@@ -42,7 +69,10 @@ function freshRun(difficulty, layout) {
   return {
     difficulty,
     layout,                // random towers and mines for this course
-    status: 'ready',       // ready | running | finished | over
+    status: 'ready',       // ready | countdown | running | finished | over
+    countdownEnd: null,    // performance.now() when the countdown says GO
+    lastCount: null,       // last number shown in the countdown
+    path: [],              // [t, x, y, z, yaw] samples of this run, for the ghost
     nextRing: 0,
     score: 0,
     lives: DIFFICULTIES[difficulty].lives,
@@ -70,6 +100,11 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
     const d = loadDifficulty();
     run.current = freshRun(d, generateLayout(d));
   }
+  const ghosts = useRef({});
+  const ghostFor = (d) => {
+    if (!(d in ghosts.current)) ghosts.current[d] = loadGhost(d);
+    return ghosts.current[d];
+  };
   const lastDistance = useRef(0);
   const wasFlying = useRef(false);
   const [, setVersion] = useState(0);
@@ -87,7 +122,7 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
   }, []);
 
   const setDifficulty = useCallback((d) => {
-    if (!DIFFICULTIES[d] || run.current.status === 'running') return;
+    if (!DIFFICULTIES[d] || ['running', 'countdown'].includes(run.current.status)) return;
     try { localStorage.setItem(DIFFICULTY_KEY, d); } catch { /* storage unavailable */ }
     run.current = freshRun(d, generateLayout(d));
     bump();
@@ -113,16 +148,33 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
     const flying = !!droneData.is_flying;
     let changed = false;
 
-    // Take-off starts a new run (unless one is already going)
-    if (flying && !wasFlying.current && g.status !== 'running') {
+    // Take-off starts a 3-2-1 countdown, then the run (unless one is going)
+    if (flying && !wasFlying.current && !['running', 'countdown'].includes(g.status)) {
       run.current = freshRun(g.difficulty, g.layout);
-      run.current.status = 'running';
-      run.current.startedAt = performance.now();
-      say('Go! Fly through ring 1', 'info');
+      run.current.status = 'countdown';
+      run.current.countdownEnd = performance.now() + COUNTDOWN_MS;
       changed = true;
     }
-    // Landing in the middle of a run ends it
-    if (!flying && wasFlying.current && run.current.status === 'running') {
+    // Countdown: show 3, 2, 1, then GO and start the clock
+    const c = run.current;
+    if (c.status === 'countdown') {
+      const left = c.countdownEnd - performance.now();
+      if (left <= 0) {
+        c.status = 'running';
+        c.startedAt = performance.now();
+        say('GO!', 'go');
+        changed = true;
+      } else {
+        const n = Math.ceil(left / 1000);
+        if (n !== c.lastCount) {
+          c.lastCount = n;
+          say(String(n), 'count');
+          changed = true;
+        }
+      }
+    }
+    // Landing in the middle of a run (or the countdown) ends it
+    if (!flying && wasFlying.current && ['running', 'countdown'].includes(run.current.status)) {
       run.current.status = 'ready';
       say('Landed. Take off to start a new run', 'info');
       changed = true;
@@ -134,6 +186,7 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
     if (r.status === 'running' && flying) {
       const p = droneData.position || {};
       const px = p.x || 0, py = p.y || 0, pz = p.z || 0;
+      r.path.push([(performance.now() - r.startedAt) / 1000, px, py, pz, droneData.rotation?.yaw || 0]);
 
       // ---- Rings ----
       const ring = RINGS[r.nextRing];
@@ -158,6 +211,9 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
           const rank = list.indexOf(entry);
           r.rank = rank >= 0 ? rank : null;
           saveLeaderboard(board.current);
+          // The fastest run becomes the ghost to race next time
+          const ghost = ghostFor(r.difficulty);
+          if (!ghost || t < ghost.time) ghosts.current[r.difficulty] = saveGhost(r.difficulty, t, r.path);
 
           say(rank === 0 ? 'New best time!' : 'Course complete!', 'win');
         } else {
@@ -214,6 +270,7 @@ export default function useGame({ active, droneData, onCrash, onGameOver }) {
   return {
     game: run.current,
     leaderboard: board.current[run.current.difficulty],
+    ghost: ghostFor(run.current.difficulty),
     restart,
     setDifficulty,
   };

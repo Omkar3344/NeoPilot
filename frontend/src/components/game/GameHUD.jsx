@@ -39,6 +39,64 @@ const EVENT_STYLE = {
   win: 'border-amber-300/50 bg-amber-500/20 text-amber-100',
 };
 
+/**
+ * Whole-course map, forward (+Z) up. The drone's right is -X, so X is
+ * mirrored to keep left and right matching the screen. The course is long
+ * and narrow, so sideways distances are stretched to stay readable.
+ */
+const MAP_W = 200;
+const MAP_H = 120;
+const MAP_PAD = 8;
+const Z_MIN = -8;
+const Z_MAX = 208;
+const Z_SCALE = (MAP_H - MAP_PAD * 2) / (Z_MAX - Z_MIN);
+const X_SCALE = (MAP_W / 2 - MAP_PAD) / 32;
+const toMap = (x, z) => [MAP_W / 2 - x * X_SCALE, MAP_H - MAP_PAD - (z - Z_MIN) * Z_SCALE];
+
+function CourseMap({ game, drone }) {
+  const pos = drone?.position || {};
+  const [dx, dy] = toMap(pos.x || 0, pos.z || 0);
+  const yawRad = ((drone?.rotation?.yaw || 0) * Math.PI) / 180;
+  // Heading on the map: forward is (sin yaw, cos yaw) in world X/Z
+  const hx = -Math.sin(yawRad) * X_SCALE;
+  const hy = -Math.cos(yawRad) * Z_SCALE;
+  const hl = Math.hypot(hx, hy) || 1;
+  return (
+    <svg width={MAP_W} height={MAP_H} className="block">
+      <rect x="0.5" y="0.5" width={MAP_W - 1} height={MAP_H - 1} rx="8" fill="rgba(2,6,23,0.55)" stroke="rgba(255,255,255,0.08)" />
+      {/* Route line through the rings */}
+      <polyline
+        points={[[0, 0], ...RINGS.map((r) => [r.x, r.z])].map(([x, z]) => toMap(x, z).join(',')).join(' ')}
+        fill="none" stroke="rgba(148,163,184,0.25)" strokeDasharray="3 3"
+      />
+      {game.layout.towers.map((t, i) => {
+        const [x, y] = toMap(t.x, t.z);
+        return <circle key={`t${i}`} cx={x} cy={y} r={2.2} fill="#ef4444" opacity="0.85" />;
+      })}
+      {game.layout.mines.map((m, i) => {
+        const [x, y] = toMap(m.x, m.z);
+        return <circle key={`m${i}`} cx={x} cy={y} r={1.6} fill="#f97316" opacity="0.8" />;
+      })}
+      {RINGS.map((r, i) => {
+        const [x, y] = toMap(r.x, r.z);
+        const done = i < game.nextRing;
+        const next = i === game.nextRing;
+        return (
+          <g key={`r${i}`}>
+            {next && <circle cx={x} cy={y} r={7} fill="none" stroke="#22d3ee" strokeWidth="1.5" className="animate-pulse" />}
+            <circle cx={x} cy={y} r={4} fill={done ? '#22c55e' : next ? '#22d3ee' : '#f59e0b'} opacity={done ? 0.6 : 1} />
+          </g>
+        );
+      })}
+      {/* Home pad */}
+      <rect x={MAP_W / 2 - 3} y={toMap(0, 0)[1] - 3} width="6" height="6" fill="none" stroke="#facc15" strokeWidth="1.2" />
+      {/* Drone: dot + heading tick */}
+      <line x1={dx} y1={dy} x2={dx + (hx / hl) * 9} y2={dy + (hy / hl) * 9} stroke="#ffffff" strokeWidth="1.5" />
+      <circle cx={dx} cy={dy} r={3.5} fill="#ffffff" stroke="#0ea5e9" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
 /** Top-5 fastest times for the current difficulty. */
 function Leaderboard({ entries, highlight }) {
   if (!entries.length) {
@@ -62,11 +120,11 @@ function Leaderboard({ entries, highlight }) {
   );
 }
 
-export default function GameHUD({ game, leaderboard = [], onPlayAgain, onDifficulty }) {
+export default function GameHUD({ game, drone, ghost, leaderboard = [], onPlayAgain, onDifficulty }) {
   const [, refresh] = useState(0);
   const preset = DIFFICULTIES[game.difficulty];
   const best = leaderboard[0]?.time ?? null;
-  const canChangeDifficulty = game.status !== 'running';
+  const canChangeDifficulty = !['running', 'countdown'].includes(game.status);
 
   // Fade messages out after a couple of seconds
   const event = game.event;
@@ -76,7 +134,15 @@ export default function GameHUD({ game, leaderboard = [], onPlayAgain, onDifficu
     const id = setTimeout(() => refresh((n) => n + 1), 2600);
     return () => clearTimeout(id);
   }, [event]);
-  const showEvent = event && eventAge < 2500 && game.status !== 'finished' && game.status !== 'over';
+  const isCount = event?.kind === 'count' || event?.kind === 'go';
+  const showEvent = event && !isCount && eventAge < 2500 && game.status !== 'finished' && game.status !== 'over';
+  const showCount = isCount && eventAge < 950;
+  // Re-render to fade the countdown number out
+  useEffect(() => {
+    if (!isCount) return undefined;
+    const id = setTimeout(() => refresh((n) => n + 1), 960);
+    return () => clearTimeout(id);
+  }, [event, isCount]);
   const crashFlash = event?.kind === 'crash' && eventAge < 600;
 
   return (
@@ -135,7 +201,32 @@ export default function GameHUD({ game, leaderboard = [], onPlayAgain, onDifficu
             ))}
           </span>
         </div>
+        {/* Course map */}
+        <div className="-mx-0.5 mt-2.5">
+          <CourseMap game={game} drone={drone} />
+          {ghost && (
+            <div className="mt-1 flex items-center gap-1 text-[10px] text-violet-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-violet-400" />
+              Racing your best {preset.label} ghost ({fmt(ghost.time)})
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* 3-2-1-GO countdown */}
+      {showCount && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
+          <div
+            key={event.at}
+            className={`animate-[ping_0.9s_ease-out_1] text-8xl font-black drop-shadow-[0_0_24px_rgba(34,211,238,0.6)] ${
+              event.kind === 'go' ? 'text-emerald-300' : 'text-cyan-200'
+            }`}
+            style={{ animationFillMode: 'forwards' }}
+          >
+            {event.text}
+          </div>
+        </div>
+      )}
 
       {/* How to play, before the first take-off */}
       {game.status === 'ready' && !showEvent && (
