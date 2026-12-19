@@ -46,6 +46,9 @@ performance:
 # Camera Settings
 camera:
   default_source: "laptop"  # "laptop" or "phone"
+  # Brighten dark frames (gamma + local contrast) before hand tracking.
+  # Helps a lot in dim rooms; bright frames are left untouched.
+  low_light_boost: true
   laptop:
     device_id: 0
     width: 640

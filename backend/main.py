@@ -13,6 +13,7 @@ from typing import List
 import yaml
 
 from gesture_system.gesture_pipeline import GesturePipeline
+from gesture_system.image_enhance import LowLightEnhancer
 from drone_simulator import DroneSimulator
 
 # Configure logging
@@ -188,6 +189,8 @@ def capture_loop():
     fps_frames = 0
     fps_start = time.time()
     encode_params = [cv2.IMWRITE_JPEG_QUALITY, 80]
+    boost = (config or {}).get('camera', {}).get('low_light_boost', True)
+    enhancer = LowLightEnhancer() if boost else None
 
     while not capture_stop.is_set():
         with camera_lock:
@@ -206,6 +209,13 @@ def capture_loop():
             continue
 
         frame = cv2.flip(frame, 1)
+
+        # Lift dark frames so hand tracking sees the fingers in a dim room
+        if enhancer is not None:
+            try:
+                frame = enhancer.enhance(frame)
+            except Exception as e:
+                logger.error(f"Low-light enhancement failed: {e}")
 
         gesture_name, confidence, is_new_gesture = None, 0.0, False
         if gesture_pipeline is not None:
@@ -236,7 +246,10 @@ def capture_loop():
         fps_frames += 1
         if fps_frames >= 100:
             now = time.time()
-            logger.info(f"Camera / hand tracking FPS: {fps_frames / (now - fps_start):.1f}")
+            light = ""
+            if enhancer is not None and enhancer.last_brightness is not None:
+                light = f", brightness {enhancer.last_brightness:.0f}/255, gamma {enhancer.last_gamma:.2f}"
+            logger.info(f"Camera / hand tracking FPS: {fps_frames / (now - fps_start):.1f}{light}")
             fps_frames, fps_start = 0, now
 
 
